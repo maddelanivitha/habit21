@@ -85,7 +85,7 @@ const milestones = [
   ['Legacy Badge', 'Complete 100 days', 100],
 ] as const;
 
-type Screen = 'welcome' | 'intro' | 'begin' | 'personal' | 'editName' | 'email' | 'phone' | 'help' | 'feedback' | 'delete' | 'journal' | 'home' | 'category' | 'details' | 'reward' | 'commit' | 'checkin' | 'reflection' | 'streak' | 'rewards' | 'profile';
+type Screen = 'welcome' | 'intro' | 'begin' | 'personal' | 'editProfileDetails' | 'email' | 'phone' | 'help' | 'feedback' | 'delete' | 'journal' | 'home' | 'category' | 'details' | 'reward' | 'commit' | 'checkin' | 'reflection' | 'streak' | 'rewards' | 'profile';
 type Art = keyof typeof art;
 
 function Label({ children, size = 15, face = font.normal, tint = color.olive, style }: {
@@ -257,13 +257,7 @@ function AppContent() {
     try {
       const photo = remove ? undefined : await chooseProfilePhoto();
       if (!remove && !photo) return;
-      if (screen === 'personal') {
-        setProfileDraft(draft => ({ ...draft, photo }));
-      } else if (profile) {
-        const updated = { ...profile, photo };
-        await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(updated));
-        setProfile(updated);
-      }
+      setProfileDraft(draft => ({ ...draft, photo }));
     } catch {
       setError('Couldn’t update your photo. Try another image.');
     } finally {
@@ -420,7 +414,7 @@ function AppContent() {
   const adding = ['category', 'details', 'reward', 'commit'].includes(screen);
   const home = screen === 'home';
   const pageTitles: Partial<Record<Screen, string>> = {
-    rewards: 'Rewards', profile: 'Profile', editName: 'Your name', email: 'Email', phone: 'Phone',
+    rewards: 'Rewards', profile: 'Profile', editProfileDetails: 'Edit Profile', email: 'Email', phone: 'Phone',
     help: 'Help', feedback: 'Feedback', delete: 'Delete Account', journal: 'Journal', personal: 'Your profile',
   };
   const title = adding ? 'Habit' : pageTitles[screen] ?? 'Streak';
@@ -456,7 +450,7 @@ function AppContent() {
   function goBack() {
     const previous: Partial<Record<Screen, Screen>> = {
       details: 'category', reward: 'details', commit: 'reward', reflection: 'streak',
-      editName: 'profile', email: 'profile', phone: 'profile', help: 'profile', feedback: 'profile',
+      editProfileDetails: 'profile', email: 'profile', phone: 'profile', help: 'profile', feedback: 'profile',
       delete: 'profile', journal: 'streak', personal: 'begin',
     };
     navigate(previous[screen] ?? 'home');
@@ -505,7 +499,7 @@ function AppContent() {
         <ProfilePhoto photo={photo} />
         <Label size={14} face={font.strong} tint={color.burnt}>{label}</Label>
       </Pressable>
-      {photo && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void updatePhoto(true)} style={{ padding: 6 }}>
+      {photo && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void updatePhoto(true)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
         <Label size={13} tint={color.muted}>Remove photo</Label>
       </Pressable>}
     </View>;
@@ -558,7 +552,7 @@ function AppContent() {
             </Pressable>
             <Label face={font.serif} size={24}>{title}</Label>
           </>}
-        {!dashboard && !['profile', 'personal', 'editName', 'email', 'phone', 'help', 'feedback', 'delete'].includes(screen) &&
+        {!dashboard && !['profile', 'personal', 'editProfileDetails', 'email', 'phone', 'help', 'feedback', 'delete'].includes(screen) &&
           <Pressable accessibilityRole="button" accessibilityLabel="Open profile"
             onPress={() => navigate('profile')} style={styles.avatar}>
             <ProfilePhoto photo={profile?.photo} small />
@@ -925,14 +919,12 @@ function AppContent() {
           </>}
         </View>}
         {screen === 'profile' && <>
-          <View style={{ alignItems: 'center', marginTop: 16, marginBottom: 22, gap: 6 }}>
-            {photoControls(profile?.photo)}
-            <Pressable accessibilityRole="button" accessibilityLabel="Edit name" disabled={busy}
-              onPress={() => editProfile('editName')} style={{ padding: 10 }}>
-              <Label face={font.medium}>{profile?.name} · Edit name</Label>
-            </Pressable>
+          <View style={styles.profileOverview}>
+            <ProfilePhoto photo={profile?.photo} />
+            <Label face={font.serif} size={25} style={{ textAlign: 'center' }}>{profile?.name}</Label>
           </View>
           <View style={styles.profileList}>
+            {rowAction('Edit profile', () => editProfile('editProfileDetails'))}
             {rowAction('Email', () => editProfile('email'))}
             {rowAction('Phone', () => editProfile('phone'))}
             {rowAction('Help', () => { setExpandedHelp(undefined); navigate('help'); })}
@@ -943,7 +935,8 @@ function AppContent() {
             {rowAction('Delete Account', () => { setDeleteInput(''); navigate('delete'); }, true)}
           </View>
         </>}
-        {screen === 'editName' && <>
+        {screen === 'editProfileDetails' && <>
+          <View style={styles.profileOverview}>{photoControls(profileDraft.photo)}</View>
           <Field label="Name" placeholder="Enter your name" value={profileDraft.name}
             onChange={value => setProfileDraft({ ...profileDraft, name: value })} />
           <Button title="Save Changes" disabled={busy} onPress={() => void saveProfile('profile')} style={{ marginTop: 32 }} />
@@ -1050,6 +1043,7 @@ const styles = StyleSheet.create({
   tabs: { padding: 3, flexDirection: 'row', gap: 4, borderRadius: 12, backgroundColor: color.white },
   tab: { flex: 1, padding: 9, borderRadius: 10, alignItems: 'center' },
   milestone: { minHeight: 110, alignItems: 'center', justifyContent: 'flex-start', padding: 10, gap: 6, backgroundColor: color.white, borderRadius: 15 },
+  profileOverview: { alignItems: 'center', paddingVertical: 18, marginBottom: 16, gap: 9 },
   profileList: { backgroundColor: color.white, borderRadius: 18, overflow: 'hidden' },
   profileRow: { minHeight: 65, paddingHorizontal: 20, borderBottomColor: '#F4F2EE', borderBottomWidth: 1 },
   savedValue: { backgroundColor: color.white, borderRadius: 10, padding: 14, marginTop: 5 },

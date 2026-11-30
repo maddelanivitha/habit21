@@ -19,7 +19,7 @@ Expo Go on a physical iPhone supports the current Expo SDK. This project targets
 
 ## Try Day 1
 
-Follow the illustrated introduction, then enter your name and optionally your email and phone. Open Profile to update these details or choose, change, or remove a profile photo. The app saves them on this device. Expo sign-in is only used by Expo Go.
+Follow the illustrated introduction, then enter your name and optionally your email and phone. Open Profile → Edit profile to update your name or choose, change, or remove your photo. Tap Save Changes to apply your edits. The app saves them on this device. Expo sign-in is only used by Expo Go.
 
 Start your first habit, select a category, enter a name, choose **today** as the start date, and set a reminder. Enter a reward or choose a suggestion, then save and tap **Let’s Begin Day 1**.
 
