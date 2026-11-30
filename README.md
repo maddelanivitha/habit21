@@ -29,6 +29,10 @@ Allow notifications when prompted to receive local iOS reminders at the selected
 
 Open **Streak** to browse weekly check-ins, view stats, and read saved reflections in **Journal**. **Rewards** shows your personal reward, progress, and badges. Feedback is saved as a local draft.
 
+## Preview Add Habit from the start
+
+Run `EXPO_PUBLIC_HABIT21_PREVIEW=1 npx expo start --go` and scan the new QR code. The preview opens at Choose a category and keeps its changes in memory. Reload to restart at the category picker. Start the server with `npx expo start --go` to return to your saved habit.
+
 ## Verify locally
 
 ```sh
