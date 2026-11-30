@@ -8,9 +8,10 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { art } from './src/art';
+import { icons } from './src/icons';
 import {
-  dayKey, dayNumber, DAYS, getProgress, localDate, moods, readHabit, setCheckIn, setReflection,
-  STORAGE_KEY, timeKey, type Category, type Habit, type Mood, type Status,
+  dayKey, dayNumber, DAYS, getProgress, habitDuration, localDate, MAX_DAYS, moods, readHabits, setCheckIn, setReflection,
+  HABITS_KEY, STORAGE_KEY, timeKey, type Category, type Habit, type Mood, type Status,
 } from './src/habit';
 import Picker from './src/Picker';
 import { chooseProfilePhoto } from './src/profilePhoto';
@@ -68,15 +69,15 @@ const responses = [
 
 const moodIcons = ['😄', '🙂', '😐', '😞', '😤'];
 const introSlides = [
-  ['It takes 21 days to build a habit', 'Give your new habit 21 days of daily practice.', 'introCalendar', 335, 280],
-  ['Try hard. Reward yourself.', 'You choose your habit. You choose your reward. 21 days later you go claim it.', 'introReward', 324, 294],
+  ['Start with 21 days', 'Choose 21 days or set a goal that fits your routine.', 'introCalendar', 335, 280],
+  ['Try hard. Reward yourself.', 'You choose your habit. You choose your reward. Reach your goal to unlock it.', 'introReward', 324, 294],
   ['Habit + Reward = Completeness.', 'Simple. Personal. Built for people who actually want to finish what they start.', 'introTogether', 355, 298],
 ] as const;
 
 const helpItems = [
   ['How to track habits?', 'Open Home, tap Complete Day, then choose how today went. Your check-ins show up in Streak and your reflections in Journal.'],
   ['How to set reminders?', 'Choose a daily reminder time when you create your habit. On iPhone, allow notifications when prompted.'],
-  ['How to earn rewards?', 'Choose a personal reward when you create your habit. Log 21 completed days to reach your reward and earn the Seed Badge.'],
+  ['How to earn rewards?', 'Choose a personal reward when you create your habit. Log completed days to reach each habit’s reward. Milestone badges track your progress across habits.'],
   ['Account & Privacy', 'Your profile, habits, and check-ins are saved on this device. Use Profile to edit your details or delete your data.'],
 ] as const;
 
@@ -90,7 +91,7 @@ const milestones = [
 ] as const;
 
 type Screen = 'welcome' | 'intro' | 'begin' | 'personal' | 'editProfileDetails' | 'email' | 'phone' | 'help' | 'feedback' | 'delete' | 'journal' | 'home' | 'category' | 'details' | 'reward' | 'commit' | 'checkin' | 'reflection' | 'streak' | 'rewards' | 'profile';
-type Art = keyof typeof art;
+type Art = keyof typeof art | keyof typeof icons;
 
 function Label({ children, size = 15, face = font.normal, tint = color.olive, style }: {
   children: ReactNode; size?: number; face?: string; tint?: string; style?: StyleProp<TextStyle>;
@@ -98,8 +99,16 @@ function Label({ children, size = 15, face = font.normal, tint = color.olive, st
   return <Text style={[{ fontFamily: face, fontSize: size, color: tint }, style]}>{children}</Text>;
 }
 
-function Artwork({ name, width = 24, height = width }: { name: Art; width?: number; height?: number }) {
-  return <Image source={art[name]} resizeMode="contain" style={{ width, height }} accessible={false} />;
+function Artwork({ name, width = 24, height = width, tint }: {
+  name: Art; width?: number; height?: number; tint?: string;
+}) {
+  if (name in icons) {
+    const Icon = icons[name as keyof typeof icons];
+    const iconColor = ['plus', 'arrow'].includes(name) ? color.white
+      : ['badge', 'milestoneGift', 'fire', 'streakOn'].includes(name) ? color.burnt : color.olive;
+    return <Icon width={width} height={height} color={tint ?? iconColor} strokeWidth={1.9} accessible={false} />;
+  }
+  return <Image source={art[name as keyof typeof art]} resizeMode="contain" style={{ width, height }} accessible={false} />;
 }
 
 function ProfilePhoto({ photo, small = false }: { photo?: string; small?: boolean }) {
@@ -135,7 +144,7 @@ function Heading({ title, subtitle, accent = false }: { title: string; subtitle:
 
 function Field({ label, value, placeholder, onChange, onPress, icon, keyboardType = 'default' }: {
   label: string; value: string; placeholder: string; onChange?: (value: string) => void;
-  onPress?: () => void; icon?: Art; keyboardType?: 'default' | 'phone-pad' | 'email-address';
+  onPress?: () => void; icon?: Art; keyboardType?: 'default' | 'phone-pad' | 'email-address' | 'number-pad';
 }) {
   return <View style={{ gap: 3 }}>
     <Label size={12} tint={color.orange}>{label}</Label>
@@ -162,7 +171,12 @@ function AppContent() {
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
   const [loaded, fontError] = useFonts(fonts);
-  const [habit, setHabit] = useState<Habit | null>(null);
+  const [habits, setHabits] = useState<Habit[]>([]);
+  const [selectedHabitId, setSelectedHabitId] = useState<string>();
+  const habit = habits.find(item => item.id === selectedHabitId) ?? habits[0];
+  const duration = habitDuration(habit);
+  const [durationDraft, setDurationDraft] = useState(String(DAYS));
+  const habitsRef = useRef<Habit[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [screen, setScreen] = useState<Screen>('welcome');
@@ -171,6 +185,7 @@ function AppContent() {
   const [emailConfirmation, setEmailConfirmation] = useState('');
   const [introIndex, setIntroIndex] = useState(0);
   const [weekOffset, setWeekOffset] = useState(0);
+  const [journalLimit, setJournalLimit] = useState(30);
   const [rewardTab, setRewardTab] = useState<'gifts' | 'badges'>('gifts');
   const [expandedHelp, setExpandedHelp] = useState<number>();
   const [feedback, setFeedback] = useState('');
@@ -200,16 +215,17 @@ function AppContent() {
       return;
     }
     try {
-      const [habitValue, profileValue] = await Promise.all([
-        AsyncStorage.getItem(STORAGE_KEY), AsyncStorage.getItem(PROFILE_KEY),
+      const [habitValue, legacyValue, profileValue] = await Promise.all([
+        AsyncStorage.getItem(HABITS_KEY), AsyncStorage.getItem(STORAGE_KEY), AsyncStorage.getItem(PROFILE_KEY),
       ]);
-      const saved = readHabit(habitValue);
+      const saved = readHabits(habitValue, legacyValue);
       const savedProfile = readProfile(profileValue);
-      setHabit(saved);
+      habitsRef.current = saved;
+      setHabits(saved);
       setProfile(savedProfile);
       setProfileDraft(savedProfile ?? emptyProfile);
-      setScreen(savedProfile ? 'home' : saved ? 'personal' : 'welcome');
-      if (saved && Platform.OS === 'ios') {
+      setScreen(savedProfile ? 'home' : saved.length ? 'personal' : 'welcome');
+      if (saved.length && Platform.OS === 'ios') {
         void scheduleReminders(saved, false).catch(() => setNotice('Your reminder time is saved. Alerts could not be scheduled.'));
       }
       setReady(true);
@@ -221,12 +237,19 @@ function AppContent() {
   useEffect(() => {
     void restore();
     const refresh = () => setToday(dayKey(new Date()));
-    const subscription = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') return;
+      refresh();
+      if (!isPreview && !saving.current && habitsRef.current.length && Platform.OS === 'ios') {
+        void scheduleReminders(habitsRef.current).catch(() => setNotice('Reminders could not be refreshed.'));
+      }
+    });
     const timer = setInterval(refresh, 30_000);
     return () => { subscription.remove(); clearInterval(timer); };
   }, []);
 
   function navigate(next: Screen) {
+    if (next === 'journal') setJournalLimit(30);
     setError('');
     setScreen(next);
   }
@@ -297,9 +320,12 @@ function AppContent() {
     try {
       if (!isPreview) {
         await clearHabitReminders();
-        await AsyncStorage.multiRemove([STORAGE_KEY, PROFILE_KEY, FEEDBACK_KEY]);
+        await AsyncStorage.multiRemove([HABITS_KEY, STORAGE_KEY, PROFILE_KEY, FEEDBACK_KEY]);
       }
-      setHabit(null);
+      habitsRef.current = [];
+      setHabits([]);
+      setSelectedHabitId(undefined);
+      setDurationDraft(String(DAYS));
       setProfile(null);
       setProfileDraft(emptyProfile);
       setName('');
@@ -321,15 +347,21 @@ function AppContent() {
     }
   }
 
-  async function save(next: Habit, destination: Screen, afterSave?: () => void) {
+  async function save(next: Habit, destination: Screen, afterSave?: (habits: Habit[]) => void) {
     if (saving.current) return;
     saving.current = true;
     setBusy(true);
     setError('');
     try {
-      if (!isPreview) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      setHabit(next);
-      afterSave?.();
+      const current = habitsRef.current;
+      const updated = current.some(item => item.id === next.id)
+        ? current.map(item => item.id === next.id ? next : item)
+        : [...current, next];
+      if (!isPreview) await AsyncStorage.setItem(HABITS_KEY, JSON.stringify(updated));
+      habitsRef.current = updated;
+      setHabits(updated);
+      setSelectedHabitId(next.id);
+      afterSave?.(updated);
       navigate(destination);
     } catch {
       setError('Couldn’t save on this device. Try again.');
@@ -360,10 +392,22 @@ function AppContent() {
     setPicker(undefined);
   }
 
+  function addHabit() {
+    setName('');
+    setStartDate('');
+    setReminder('');
+    setReward('');
+    setDurationDraft(String(DAYS));
+    navigate('category');
+  }
+
   function reviewDetails() {
     if (!name.trim()) return setError('Enter your habit name.');
     if (!startDate || startDate < dayKey(new Date())) return setError('Choose today or a future start date.');
     if (!reminder) return setError('Set a daily reminder time.');
+    if (!/^\d+$/.test(durationDraft) || Number(durationDraft) < 1 || Number(durationDraft) > MAX_DAYS) {
+      return setError(`Choose a duration between 1 and ${MAX_DAYS} days.`);
+    }
     navigate('reward');
   }
 
@@ -373,21 +417,24 @@ function AppContent() {
       setError('Choose today or a future start date.');
       return;
     }
-    const next: Habit = { category, name: name.trim(), startDate, reminderTime: reminder, reward: reward.trim(), checkIns: {} };
-    void save(next, 'home', () => {
+    const next: Habit = {
+      id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+      duration: Number(durationDraft), category, name: name.trim(), startDate, reminderTime: reminder,
+      reward: reward.trim(), checkIns: {},
+    };
+    void save(next, 'home', updated => {
       if (!isPreview && Platform.OS === 'ios') {
-        void scheduleReminders(next).then(active => {
+        void scheduleReminders(updated, true).then(active => {
           if (!active) setNotice('Your reminder time is saved. Allow Habit 21 notifications in iOS Settings to receive alerts.');
         }).catch(() => setNotice('Your reminder time is saved. Alerts could not be scheduled.'));
       }
     });
   }
 
-  function openCheckIn() {
-    if (!habit) return navigate('category');
-    const date = dayKey(new Date());
+  function openCheckIn(date = dayKey(new Date())) {
+    if (!habit) return addHabit();
     const day = dayNumber(habit.startDate, date);
-    if (day < 1 || day > DAYS) return navigate('streak');
+    if (date > dayKey(new Date()) || day < 1 || day > duration) return navigate('streak');
     setActiveDay(date);
     setStatus(habit.checkIns[date]?.status);
     navigate('checkin');
@@ -402,7 +449,7 @@ function AppContent() {
 
   function logToday() {
     if (!habit || !status) return setError('Choose how today went.');
-    if (dayKey(new Date()) !== activeDay) {
+    if (dayKey(new Date()) < activeDay) {
       setToday(dayKey(new Date()));
       navigate('home');
       return;
@@ -433,7 +480,13 @@ function AppContent() {
   const onboarding = ['welcome', 'intro', 'begin'].includes(screen);
   const dashboard = screen === 'streak' || screen === 'rewards';
   const completed = progress?.completed ?? 0;
-  const remaining = DAYS - completed;
+  const remaining = duration - completed;
+  const habitResults = habits.map(item => ({
+    completed: Object.values(item.checkIns).filter(entry => entry.status === 'yes').length,
+    duration: habitDuration(item),
+  }));
+  const bestTotal = Math.max(0, ...habitResults.map(item => item.completed));
+  const finishedHabits = habitResults.filter(item => item.completed >= item.duration).length;
   const [slideTitle, slideText, slideArt, slideWidth, slideHeight] = introSlides[introIndex];
   const weekStart = localDate(today);
   weekStart.setDate(weekStart.getDate() - weekStart.getDay() + weekOffset * 7);
@@ -454,8 +507,7 @@ function AppContent() {
   const milestoneColumns = dashboardContentWidth >= 310 * fontScale ? 3 : 2;
   const milestoneWidth = Math.floor((dashboardContentWidth - (milestoneColumns - 1) * 10) / milestoneColumns);
   const journalEntries = progress?.days.filter(item => {
-    const entry = habit?.checkIns[item.key];
-    return entry?.mood || entry?.reflection;
+    return Boolean(habit?.checkIns[item.key]);
   }) ?? [];
 
   function goBack() {
@@ -470,7 +522,7 @@ function AppContent() {
   function navItem(icon: Art, text: string, target: Screen, active: boolean) {
     return <Pressable accessibilityRole="button" accessibilityLabel={text} onPress={() => navigate(target)}
       style={styles.navItem}>
-      <Artwork name={icon} />
+      <Artwork name={icon} tint={active ? color.burnt : color.sage} />
       <Label face={font.nav} size={10} tint={active ? color.burnt : color.sage} style={{ textAlign: 'center' }}>{text}</Label>
     </Pressable>;
   }
@@ -490,15 +542,17 @@ function AppContent() {
     return <View style={styles.daily}>
       <View style={styles.row}>
         <Label size={12} tint={color.gray}>Daily Update</Label>
-        <Label size={12} tint={color.orange}>{Math.round((progress?.completed ?? 0) / DAYS * 100)} %</Label>
+        <Label size={12} tint={color.orange}>{Math.round(completed / duration * 100)} %</Label>
       </View>
-      <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {duration > DAYS
+        ? <View style={styles.meter}><View style={[styles.meterFill, { width: `${completed / duration * 100}%` }]} /></View>
+        : <View style={styles.dots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {progress?.days.map(({ index, status, key }) => <View key={key} style={[
           styles.dot, status === 'yes' && { backgroundColor: color.burnt },
           status === 'missed' && { backgroundColor: color.sage },
           index + 1 === day && !status && { backgroundColor: color.white, borderWidth: 1.5, borderColor: color.orange },
         ]} />)}
-      </View>
+      </View>}
     </View>;
   }
 
@@ -527,11 +581,11 @@ function AppContent() {
     return <View style={styles.dashboardCard}>
       <Label size={14}>Your Reward</Label>
       <View style={[styles.row, { gap: 10, marginTop: 12 }]}>
-        <Label tint={color.muted} style={{ flex: 1 }}>{habit?.reward ?? 'Choose a Day 21 reward when you start'}</Label>
+        <Label tint={color.muted} style={{ flex: 1 }}>{habit?.reward ?? 'Choose a reward when you start'}</Label>
         {!!habit && <Label size={13} tint={color.burnt}>{remaining ? remaining + ' days to go' : 'Reward unlocked'}</Label>}
       </View>
       <View style={styles.meter}>
-        <View style={[styles.meterFill, { width: `${completed / DAYS * 100}%` }]} />
+        <View style={[styles.meterFill, { width: `${completed / duration * 100}%` }]} />
       </View>
     </View>;
   }
@@ -563,7 +617,7 @@ function AppContent() {
           ? <Artwork name="logo" width={138} height={68} />
           : dashboard ? <Label size={30}>{title}</Label> : <>
             <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={goBack} hitSlop={8} style={styles.back}>
-              <Artwork name="back" width={10} height={17} />
+              <Artwork name="back" width={22} height={22} />
             </Pressable>
             <Label face={font.serif} size={24}>{title}</Label>
           </>}
@@ -625,6 +679,18 @@ function AppContent() {
           </View>
           <Button title="Save and continue" disabled={busy} onPress={() => void saveProfile('home')} style={{ marginTop: 36 }} />
         </>}
+        {habits.length > 1 && ['home', 'streak', 'journal', 'rewards'].includes(screen) &&
+          <View style={{ marginBottom: 14, gap: 8 }}>
+            <Label size={13} face={font.strong}>Your habits</Label>
+            <View style={styles.habitSelector}>
+              {habits.map(item => <Pressable key={item.id} accessibilityRole="button"
+                accessibilityState={{ selected: item.id === habit?.id }}
+                onPress={() => { setSelectedHabitId(item.id); setWeekOffset(0); setJournalLimit(30); }}
+                style={[styles.habitChip, item.id === habit?.id && { backgroundColor: color.burnt }]}>
+                <Label size={13} tint={item.id === habit?.id ? color.white : color.olive}>{item.name}</Label>
+              </Pressable>)}
+            </View>
+          </View>}
         {home && !habit && <>
           <View style={{ marginTop: 20, marginBottom: 17 }}>
             <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>{firstName ? `Hi, ${firstName}.` : 'Welcome.'}</Label>
@@ -633,22 +699,22 @@ function AppContent() {
           <View style={styles.hero}>
             <Artwork name="hero" width={180} height={177} />
             <Label face={font.italic} size={15} style={{ textAlign: 'center', lineHeight: 20 }}>
-              {'Begin today.\nReward yourself on Day 21.'}
+              {'Begin today.\nReward yourself when you reach your goal.'}
             </Label>
           </View>
           <View style={styles.spacer} />
-          <Button title="Start my first habit" onPress={() => navigate('category')} style={styles.firstButton} />
+          <Button title="Start my first habit" onPress={addHabit} style={styles.firstButton} />
         </>}
         {home && habit && <>
           <View style={{ marginTop: 14, marginBottom: 32 }}>
             <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>{firstName ? `Hi, ${firstName}!` : 'Welcome back!'}</Label>
             <Label face={font.subtitle} size={13} tint={color.orange}>
               {day < 1 ? 'Your journey starts ' + displayDate(habit.startDate, true)
-                : day > DAYS ? 'Your 21-day journey is complete' : `Day ${day} of your journey to build a better you`}
+                : day > duration ? 'Your scheduled days have ended' : `Day ${day} of your journey to build a better you`}
             </Label>
           </View>
           <View style={styles.summaryHome}>
-            <View style={styles.badge}><Label size={10} face={font.strong}>Day {Math.min(DAYS, Math.max(1, day))} of 21</Label></View>
+            <View style={styles.badge}><Label size={10} face={font.strong}>Day {Math.min(duration, Math.max(1, day))} of {duration}</Label></View>
             <View style={styles.row}>
               <View style={{ flex: 1, paddingRight: 10 }}>
                 <Label size={12} tint={color.gray}>Today’s Habit</Label>
@@ -667,7 +733,7 @@ function AppContent() {
               <Label size={13} tint={color.burnt} style={{ flexShrink: 1, textAlign: 'right', fontStyle: 'italic' }}>“{habit.reward}”</Label>
             </View>
             <View style={{ marginTop: 28 }}>{progressBar()}</View>
-            <Button compact title={day < 1 ? 'View journey' : day > DAYS ? 'View progress'
+            <Button compact title={day < 1 ? 'View journey' : day > duration ? 'View progress'
               : currentCheck?.status === 'yes' ? 'View today’s reflection'
               : currentCheck?.status === 'missed' ? 'Review today’s check-in' : `Complete Day ${day}`}
               onPress={() => currentCheck?.status === 'yes' ? openReflection(today) : openCheckIn()}
@@ -689,13 +755,15 @@ function AppContent() {
           </View>
         </>}
         {screen === 'details' && <>
-          <Heading title="Name your Habit" subtitle="What do you want to build in 21 days?" />
+          <Heading title="Name your Habit" subtitle="Set up your daily routine and choose how long to track it." />
           <View style={{ gap: 12 }}>
             <Field label="Habit Name" value={name} placeholder="Enter your Habit" onChange={setName} />
             <Field label="Start Date" value={displayDate(startDate)} placeholder="Choose a start date"
               icon="calendar" onPress={() => openPicker('date')} />
             <Field label="Reminder Time" value={displayTime(reminder)} placeholder="Set a daily reminder"
               icon="clock" onPress={() => openPicker('time')} />
+            <Field label="Duration in days" value={durationDraft} placeholder="21" keyboardType="number-pad"
+              onChange={setDurationDraft} />
           </View>
           <View style={styles.why}>
             <Artwork name="days" width={39} height={40} />
@@ -704,10 +772,10 @@ function AppContent() {
               <Label size={11} face={font.medium}>21 days is a strong starting point. Build your foundation, then decide how far you want to go.</Label>
             </View>
           </View>
-          <Button title="Start My 21 Day Journey" arrow onPress={reviewDetails} style={{ marginTop: 24 }} />
+          <Button title="Continue to reward" arrow onPress={reviewDetails} style={{ marginTop: 24 }} />
         </>}
         {screen === 'reward' && <>
-          <Heading title="Set your reward" subtitle="What will you earn on Day 21?" />
+          <Heading title="Set your reward" subtitle={`What will you earn after ${Number(durationDraft)} completed days?`} />
           <Field label="Your Reward" value={reward} placeholder={'e.g. "Buy a new pair of shoes"'} onChange={setReward} />
           <Label size={13} face={font.strong} tint={color.muted} style={{ marginVertical: 13 }}>Need inspiration?</Label>
           <View style={styles.rewardGrid}>
@@ -719,10 +787,10 @@ function AppContent() {
             </Pressable>)}
           </View>
           <Button title="Save" style={{ marginTop: 154 }}
-            onPress={() => reward.trim() ? navigate('commit') : setError('Enter or choose your Day 21 reward.')} />
+            onPress={() => reward.trim() ? navigate('commit') : setError('Enter or choose your reward.')} />
         </>}
         {screen === 'commit' && <>
-          <Heading title="It’s time to commit." subtitle="Lock in your habit for 21 days." />
+          <Heading title="It’s time to commit." subtitle={`Lock in your habit for ${Number(durationDraft)} days.`} />
           <View style={styles.commitCard}>
             <View style={[styles.row, { paddingHorizontal: 6, gap: 10 }]}>
               <View style={{ flex: 1 }}>
@@ -733,11 +801,11 @@ function AppContent() {
             </View>
             <View style={styles.commitReward}>
               <View style={styles.inline}><Artwork name="gift" width={16} />
-                <Label size={11} face={font.strong} tint={color.gray}>REWARD ON DAY 21</Label></View>
+                <Label size={11} face={font.strong} tint={color.gray}>YOUR COMPLETION REWARD</Label></View>
               <Label size={18} face={font.serif} tint={color.burnt} style={{ marginTop: 10 }}>“{reward.trim()}”</Label>
             </View>
             <View style={[styles.row, { alignItems: 'flex-start', gap: 8 }]}>
-              {([['START', displayDate(startDate, true)], ['REMINDER', displayTime(reminder)], ['DURATION', '21 days']]).map(([tag, value]) =>
+              {([['START', displayDate(startDate, true)], ['REMINDER', displayTime(reminder)], ['DURATION', Number(durationDraft) + ' days']]).map(([tag, value]) =>
                 <View key={tag} style={{ flex: 1, gap: 5 }}>
                   <Label size={11} face={font.strong}>{tag}</Label><Label size={13} tint={color.burnt}>{value}</Label>
                 </View>)}
@@ -747,20 +815,21 @@ function AppContent() {
         </>}
         {screen === 'checkin' && habit && <>
           <Label face={font.serif} size={24}>{habit.name}</Label>
-          <Label size={17}>Did you do it today?</Label>
+          <Label size={13} tint={color.muted}>Day {dayNumber(habit.startDate, activeDay)} of {duration}</Label>
+          <Label size={17}>{activeDay === today ? 'Did you do it today?' : 'How did it go on ' + displayDate(activeDay, true) + '?'}</Label>
           <View accessibilityRole="radiogroup" style={{ gap: 16, marginTop: 26 }}>
             {responses.map(([id, item, caption]) => <Pressable key={id} accessibilityRole="radio"
               accessibilityState={{ checked: id === status }} onPress={() => { setStatus(id); setError(''); }}
               style={[styles.option, id === status && styles.selectedOption]}>
               <View style={[styles.radio, status && { borderColor: 'transparent' }]} />
               <View style={{ flex: 1, gap: 4 }}>
-                <Label size={17} face={font.strong}>{item}</Label>
-                <Label size={13} tint={color.muted}>{caption}</Label>
+                <Label size={17} face={font.strong}>{activeDay !== today && id === 'missed' ? 'I missed that day' : item}</Label>
+                <Label size={13} tint={color.muted}>{activeDay !== today && id === 'later' ? 'Leave this day incomplete for now' : caption}</Label>
               </View>
             </Pressable>)}
           </View>
           <View style={{ marginTop: 22 }}>{rewardStrip()}</View>
-          <Button compact title="Log Today" onPress={logToday} disabled={busy} dark={Boolean(status)}
+          <Button compact title={activeDay === today ? 'Log Today' : 'Save check-in'} onPress={logToday} disabled={busy} dark={Boolean(status)}
             style={{ marginTop: 42, marginHorizontal: 20 }} />
         </>}
         {screen === 'reflection' && habit && <>
@@ -825,12 +894,15 @@ function AppContent() {
                 const mark = entry ? { yes: '✓', later: '·', missed: '×' }[entry.status] : ' ';
                 const description = entry ? { yes: 'completed', later: 'not yet', missed: 'missed' }[entry.status] : 'no check-in';
                 const weekdayLength = dashboardContentWidth >= 310 * fontScale ? 'short' : 'narrow';
-                return <View key={key} accessible accessibilityLabel={`${displayDate(key)}${active ? ', today' : ''}, ${description}`}
+                const scheduledDay = habit ? dayNumber(habit.startDate, key) : 0;
+                const canLog = key <= today && scheduledDay >= 1 && scheduledDay <= duration;
+                return <Pressable key={key} accessibilityRole="button" disabled={!canLog}
+                  accessibilityState={{ disabled: !canLog, selected: active }} onPress={() => openCheckIn(key)} accessibilityLabel={`${displayDate(key)}${active ? ', today' : ''}, ${description}`}
                   style={[styles.calendarDay, active && { backgroundColor: color.burnt }]}>
                   <Label size={11} tint={active ? color.white : color.muted}>{date.toLocaleDateString('en-US', { weekday: weekdayLength })}</Label>
                   <Label size={15} tint={active ? color.white : color.olive}>{date.getDate()}</Label>
                   <Label size={13} face={font.bold} tint={active ? color.white : color.burnt}>{mark}</Label>
-                </View>;
+                </Pressable>;
               })}
             </View>
           </View>
@@ -855,20 +927,20 @@ function AppContent() {
             <View style={styles.dashboardCard}>
               <Label face={font.medium}>{journalEntries.length ? 'Latest reflection' : 'Your reflections start here'}</Label>
               <Label tint={color.muted} style={{ marginTop: 8 }}>
-                {journalEntries.length && habit ? habit.checkIns[journalEntries.at(-1)!.key].reflection || 'Mood logged'
+                {journalEntries.length && habit ? habit.checkIns[journalEntries.at(-1)!.key].reflection || 'Check-in saved'
                   : 'After a check-in, write a few words about how your habit felt.'}
               </Label>
             </View>
           </View>
-          {!habit && <Button title="Start my first habit" dark onPress={() => navigate('category')} />}
-          {habit && day >= 1 && day <= DAYS && <Button dark title={currentCheck ? 'Review today’s check-in' : 'Log Today'} onPress={openCheckIn} />}
+          {!habit && <Button title="Start my first habit" dark onPress={addHabit} />}
+          {habit && day >= 1 && day <= duration && <Button dark title={currentCheck ? 'Review today’s check-in' : 'Log Today'} onPress={() => openCheckIn()} />}
           {habit && day < 1 && <Label>Starts {displayDate(habit.startDate)}</Label>}
         </View>}
         {screen === 'journal' && <View style={{ gap: 16 }}>
           <View style={[styles.row, { padding: 12 }]}>
             <View style={{ flex: 1, maxWidth: 265, paddingRight: 12 }}>
               <Label tint={color.burnt}>{habit?.name ?? 'Your first habit'}</Label>
-              <View style={styles.meter}><View style={[styles.meterFill, { width: `${completed / DAYS * 100}%` }]} /></View>
+              <View style={styles.meter}><View style={[styles.meterFill, { width: `${completed / duration * 100}%` }]} /></View>
             </View>
             <View style={styles.inline}>
               <Label face={font.bold} size={24}>{progress?.current ?? 0}</Label><Artwork name="fire" />
@@ -876,20 +948,22 @@ function AppContent() {
           </View>
           {journalEntries.length === 0 && <View style={[styles.dashboardCard, styles.center]}>
             <Artwork name="introCalendar" width={168} height={140} />
-            <Label face={font.serif} size={22}>No reflections yet</Label>
-            <Label tint={color.muted} style={{ textAlign: 'center' }}>Your notes will appear here after you save a reflection.</Label>
+            <Label face={font.serif} size={22}>No check-ins yet</Label>
+            <Label tint={color.muted} style={{ textAlign: 'center' }}>Your daily logs and reflections will appear here after you check in.</Label>
           </View>}
-          {[...journalEntries].reverse().map(({ index, key }) => {
+          {[...journalEntries].reverse().slice(0, journalLimit).map(({ index, key }) => {
             const entry = habit!.checkIns[key];
             return <Pressable key={key} accessibilityRole="button" onPress={() => openReflection(key)}
               style={[styles.dashboardCard, styles.row, { gap: 10 }]}>
               <View style={{ flex: 1 }}>
                 <Label tint={color.burnt} face={font.medium}>Day {index + 1}</Label>
-                <Label size={13}>{entry.reflection || entry.mood}</Label>
+                <Label size={13}>{entry.reflection || entry.mood || ({ yes: 'Completed', later: 'Not yet', missed: 'Missed' })[entry.status]}</Label>
               </View>
               {entry.mood && <Text style={{ fontSize: 24 }}>{moodIcons[moods.indexOf(entry.mood)]}</Text>}
             </Pressable>;
           })}
+          {journalEntries.length > journalLimit && <Button compact title="Show older check-ins"
+            onPress={() => setJournalLimit(limit => limit + 30)} />}
         </View>}
         {screen === 'rewards' && <View style={{ gap: 22 }}>
           <View style={styles.tabs}>
@@ -904,7 +978,7 @@ function AppContent() {
             {!habit && <View style={[styles.dashboardCard, styles.center]}>
               <Artwork name="introTogether" width={178} height={149} />
               <Label face={font.serif} size={22}>Give yourself something to work toward</Label>
-              <Button title="Start my first habit" onPress={() => navigate('category')} />
+              <Button title="Start my first habit" onPress={addHabit} />
             </View>}
             <Label size={14}>Rewards from us</Label>
             <View style={styles.dashboardGrid}>
@@ -912,15 +986,15 @@ function AppContent() {
                 <View key={label} style={[styles.milestone, { width: milestoneWidth }]}>
                   <View style={styles.iconTile}><Artwork name="milestoneGift" width={20} /></View>
                   <Label size={12} face={font.strong} style={{ textAlign: 'center' }}>{label}</Label>
-                  <Label size={11} tint={color.muted}>{index === 0 && completed >= DAYS ? 'Milestone reached' : 'Locked'}</Label>
+                  <Label size={11} tint={color.muted}>{[bestTotal >= DAYS, finishedHabits >= 2, finishedHabits >= 3, bestTotal >= 30, bestTotal >= 60, bestTotal >= 100][index] ? 'Milestone reached' : 'Locked'}</Label>
                 </View>)}
             </View>
           </> : <>
             <View style={styles.dashboardCard}>
               <Label size={14}>Certification of Completion</Label>
               <View style={[styles.inline, { gap: 16, marginTop: 12 }]}>
-                <View style={styles.iconTile}><Artwork name={completed >= DAYS ? 'badge' : 'lock'} /></View>
-                <Label style={{ flex: 1 }} tint={color.muted}>{completed >= DAYS ? '21-day habit completed' : 'Complete 21 days to earn your certificate'}</Label>
+                <View style={styles.iconTile}><Artwork name={habit && completed >= duration ? 'badge' : 'lock'} /></View>
+                <Label style={{ flex: 1 }} tint={color.muted}>{habit && completed >= duration ? `${duration}-day habit completed` : `Complete ${duration} days to earn your certificate`}</Label>
               </View>
             </View>
             <Label size={14}>Badges</Label>
@@ -928,7 +1002,7 @@ function AppContent() {
               {milestones.map(([badge, requirement, count]) => <View key={badge} style={[styles.milestone, { width: milestoneWidth }]}>
                 <View style={styles.iconTile}><Artwork name="badge" width={22} /></View>
                 <Label size={11} face={font.strong} tint={color.burnt} style={{ textAlign: 'center' }}>{badge.toUpperCase()}</Label>
-                <Label size={12} tint={color.muted} style={{ textAlign: 'center' }}>{completed >= count ? 'Earned' : requirement}</Label>
+                <Label size={12} tint={color.muted} style={{ textAlign: 'center' }}>{(badge === 'Spark Badge' ? finishedHabits >= 2 : badge === 'Force Badge' ? finishedHabits >= 3 : bestTotal >= count) ? 'Earned' : requirement}</Label>
               </View>)}
             </View>
           </>}
@@ -1012,8 +1086,8 @@ function AppContent() {
         {navItem(home ? 'home' : 'homeOff', 'Home', 'home', home)}
         {navItem(['checkin', 'reflection', 'streak'].includes(screen) ? 'streakOn' : 'flame',
           'Streak', 'streak', ['checkin', 'reflection', 'streak'].includes(screen))}
-        <Pressable accessibilityRole="button" accessibilityLabel={habit ? 'Open today’s habit' : 'Add habit'}
-          onPress={() => habit ? openCheckIn() : navigate('category')}
+        <Pressable accessibilityRole="button" accessibilityLabel="Add habit"
+          onPress={addHabit}
           style={[styles.plus, adding && { backgroundColor: color.burnt }]}>
           <Artwork name="plus" />
         </Pressable>
@@ -1042,6 +1116,8 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  habitSelector: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  habitChip: { maxWidth: '100%', backgroundColor: color.white, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
   introDots: { flexDirection: 'row', justifyContent: 'center', gap: 4, marginBottom: 20 },
   introDot: { width: 10, height: 10, borderRadius: 5 },
   introNext: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.olive, alignItems: 'center', justifyContent: 'center' },

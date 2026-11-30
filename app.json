@@ -2,7 +2,7 @@
   "expo": {
     "name": "Habit 21",
     "slug": "habit-21",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "ios": {

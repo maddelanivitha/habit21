@@ -48,3 +48,26 @@ test('reminders respect the local time and omit times that already passed', () =
   assert.equal(dayKey(dates.at(-1)), '2027-04-02');
   assert(dates.every(date => timeKey(date) === '07:15'));
 });
+
+test('long habits log on day 100 and day 200 and expire after their selected duration', async () => {
+  const { localDate, dayKey, setCheckIn, getProgress } = await import('../src/habit.ts');
+  const initial = { id: 'long', name: 'Reading', category: 'Learning', startDate: '2026-01-01', reminderTime: '07:00', reward: 'Book', duration: 200, checkIns: {} };
+  const date = day => {
+    const value = localDate(initial.startDate);
+    value.setDate(value.getDate() + day - 1);
+    return dayKey(value);
+  };
+  const updated = setCheckIn(setCheckIn(initial, date(100), 'yes'), date(200), 'yes');
+  assert.equal(getProgress(updated, date(200)).completed, 2);
+  assert.throws(() => setCheckIn(updated, date(201), 'yes'));
+  assert.deepEqual(initial.checkIns, {});
+});
+
+test('migrates a single saved habit without losing history and prefers the new habit list', async () => {
+  const { readHabits } = await import('../src/habit.ts');
+  const legacy = { category: 'Fitness', name: 'Gym', startDate: '2026-01-01', reminderTime: '07:00', reward: 'Rest', checkIns: { '2026-01-01': { status: 'yes' } } };
+  const migrated = readHabits(null, JSON.stringify(legacy));
+  assert.deepEqual(migrated, [{ ...legacy, id: 'legacy', duration: 21 }]);
+  assert.deepEqual(readHabits(JSON.stringify([...migrated, { ...legacy, id: 'second', duration: 100 }]), null).map(habit => habit.id), ['legacy', 'second']);
+  assert.deepEqual(readHabits('[]', JSON.stringify(legacy)), []);
+});

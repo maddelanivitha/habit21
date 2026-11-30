@@ -1,4 +1,6 @@
 export const DAYS = 21;
+export const MAX_DAYS = 3650;
+export const HABITS_KEY = 'habit21:habits:v2';
 export const STORAGE_KEY = 'habit21:v1';
 
 export const categories = ['Fitness', 'Learning', 'Wellness', 'Custom', 'Growth'] as const;
@@ -15,6 +17,8 @@ export type CheckIn = {
 };
 
 export type Habit = {
+  id?: string;
+  duration?: number;
   category: Category;
   name: string;
   startDate: string;
@@ -38,9 +42,11 @@ export function dayNumber(start: string, current: string): number {
   return 1 + Math.round((Date.parse(current) - Date.parse(start)) / 86_400_000);
 }
 
+export const habitDuration = (habit?: Habit | null) => habit?.duration ?? DAYS;
+
 export function setCheckIn(habit: Habit, day: string, status: Status): Habit {
   const index = dayNumber(habit.startDate, day);
-  if (!(index >= 1 && index <= DAYS)) throw new Error('This day is outside the 21-day journey.');
+  if (!(index >= 1 && index <= habitDuration(habit))) throw new Error('This day is outside the habit’s scheduled dates.');
   return {
     ...habit,
     checkIns: { ...habit.checkIns, [day]: { ...habit.checkIns[day], status } },
@@ -62,7 +68,7 @@ export function getProgress(habit: Habit, today: string) {
   let current = 0;
   let missed = 0;
   let completed = 0;
-  const days = Array.from({ length: DAYS }, (_, index) => {
+  const days = Array.from({ length: habitDuration(habit) }, (_, index) => {
     const key = dayKey(cursor);
     cursor.setDate(cursor.getDate() + 1);
     const status = habit.checkIns[key]?.status;
@@ -81,7 +87,7 @@ export function getProgress(habit: Habit, today: string) {
 
 export function reminderDates(habit: Habit, now = new Date()): Date[] {
   const start = localDate(habit.startDate);
-  return Array.from({ length: DAYS }, (_, offset) => {
+  return Array.from({ length: habitDuration(habit) }, (_, offset) => {
     const date = new Date(start);
     date.setDate(start.getDate() + offset);
     return localDate(dayKey(date), habit.reminderTime);
@@ -93,8 +99,27 @@ export function readHabit(raw: string | null): Habit | null {
   const habit: Habit = JSON.parse(raw);
   if (!habit || !categories.includes(habit.category) || !habit.name || !habit.reward ||
       !/^\d{4}-\d{2}-\d{2}$/.test(habit.startDate) || !/^\d{2}:\d{2}$/.test(habit.reminderTime) ||
-      !habit.checkIns || typeof habit.checkIns !== 'object') {
+      !habit.checkIns || typeof habit.checkIns !== 'object' ||
+      (habit.duration !== undefined && (!Number.isInteger(habit.duration) || habit.duration < 1 || habit.duration > MAX_DAYS))) {
     throw new Error('The saved habit could not be read.');
   }
   return habit;
+}
+
+export function readHabits(raw: string | null, legacy: string | null): Habit[] {
+  if (raw === null) {
+    const habit = readHabit(legacy);
+    return habit ? [{ ...habit, id: 'legacy', duration: habitDuration(habit) }] : [];
+  }
+  const values: unknown = JSON.parse(raw);
+  if (!Array.isArray(values)) throw new Error('The saved habits could not be read.');
+  const ids = new Set<string>();
+  return values.map(value => {
+    const habit = readHabit(JSON.stringify(value));
+    if (!habit || typeof habit.id !== 'string' || !habit.id || ids.has(habit.id)) {
+      throw new Error('The saved habits could not be read.');
+    }
+    ids.add(habit.id);
+    return habit;
+  });
 }
