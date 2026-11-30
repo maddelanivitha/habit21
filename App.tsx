@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator, AppState, Image, KeyboardAvoidingView, Modal, Platform, Pressable,
-  ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle,
+  ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { art } from './src/art';
@@ -156,6 +156,7 @@ const displayTime = (time: string) =>
 
 function AppContent() {
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
   const [loaded, fontError] = useFonts(fonts);
   const [habit, setHabit] = useState<Habit | null>(null);
   const [ready, setReady] = useState(false);
@@ -436,6 +437,17 @@ function AppContent() {
     date.setDate(date.getDate() + index);
     return date;
   });
+  const lastDay = weekDays[6];
+  const compactDate = (date: Date) => date.toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric',
+    year: weekStart.getFullYear() !== lastDay.getFullYear() ? 'numeric' : undefined,
+  });
+  const weekRange = compactDate(weekStart) + ' – ' + (
+    weekStart.getMonth() === lastDay.getMonth() ? lastDay.getDate() : compactDate(lastDay)
+  );
+  const dashboardContentWidth = Math.min(width, 560) - 48;
+  const milestoneColumns = dashboardContentWidth >= 310 * fontScale ? 3 : 2;
+  const milestoneWidth = Math.floor((dashboardContentWidth - (milestoneColumns - 1) * 10) / milestoneColumns);
   const journalEntries = progress?.days.filter(item => {
     const entry = habit?.checkIns[item.key];
     return entry?.mood || entry?.reflection;
@@ -454,7 +466,7 @@ function AppContent() {
     return <Pressable accessibilityRole="button" accessibilityLabel={text} onPress={() => navigate(target)}
       style={styles.navItem}>
       <Artwork name={icon} />
-      <Label face={font.nav} size={10} tint={active ? color.burnt : color.sage}>{text}</Label>
+      <Label face={font.nav} size={10} tint={active ? color.burnt : color.sage} style={{ textAlign: 'center' }}>{text}</Label>
     </Pressable>;
   }
 
@@ -534,7 +546,7 @@ function AppContent() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.root, dashboard && { backgroundColor: '#FFF1DB' }, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style="dark" />
       {!onboarding && <View style={[styles.header, home && styles.homeHeader, dashboard && styles.dashboardHeader]}>
@@ -553,7 +565,7 @@ function AppContent() {
           </Pressable>}
       </View>}
       <ScrollView key={screen + (screen === 'intro' ? introIndex : '')} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, ['checkin', 'reflection', 'streak'].includes(screen) && { paddingHorizontal: 20 }]}>
+        contentContainerStyle={[styles.content, ['checkin', 'reflection'].includes(screen) && { paddingHorizontal: 20 }]}>
         {(screen === 'welcome' || screen === 'begin') && <>
           <View style={{ flex: 5, minHeight: 100 }} />
           <View style={styles.center}>
@@ -788,25 +800,25 @@ function AppContent() {
             <Label size={42} face={font.bold} tint={color.burnt}>{progress?.current ?? 0}</Label>
           </View>
           <View style={{ gap: 8 }}>
-            <View style={styles.row}>
-              <Label size={14}>Streak Calendar</Label>
-              <View style={styles.inline}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Previous week"
-                  onPress={() => setWeekOffset(weekOffset - 1)} style={styles.smallTap}><Label size={20}>‹</Label></Pressable>
-                <Label size={13}>{weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Label>
-                <Pressable accessibilityRole="button" accessibilityLabel="Next week"
-                  onPress={() => setWeekOffset(weekOffset + 1)} style={styles.smallTap}><Label size={20}>›</Label></Pressable>
-              </View>
+            <Label size={14} face={font.medium}>Streak Calendar</Label>
+            <View style={styles.calendarHeader}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Previous week"
+                onPress={() => setWeekOffset(offset => offset - 1)} style={styles.smallTap}><Label size={22}>‹</Label></Pressable>
+              <Label size={14} face={font.medium} style={styles.weekRange}>{weekRange}</Label>
+              <Pressable accessibilityRole="button" accessibilityLabel="Next week"
+                onPress={() => setWeekOffset(offset => offset + 1)} style={styles.smallTap}><Label size={22}>›</Label></Pressable>
             </View>
-            <View style={[styles.row, { gap: 5 }]}>
+            <View testID="calendar-week" style={styles.calendarWeek}>
               {weekDays.map(date => {
                 const key = dayKey(date);
                 const entry = habit?.checkIns[key];
                 const active = key === today;
                 const mark = entry ? { yes: '✓', later: '·', missed: '×' }[entry.status] : ' ';
-                return <View key={key} accessible accessibilityLabel={`${displayDate(key)}, ${entry?.status ?? 'no check-in'}`}
+                const description = entry ? { yes: 'completed', later: 'not yet', missed: 'missed' }[entry.status] : 'no check-in';
+                const weekdayLength = dashboardContentWidth >= 310 * fontScale ? 'short' : 'narrow';
+                return <View key={key} accessible accessibilityLabel={`${displayDate(key)}${active ? ', today' : ''}, ${description}`}
                   style={[styles.calendarDay, active && { backgroundColor: color.burnt }]}>
-                  <Label size={11} tint={active ? color.white : color.muted}>{date.toLocaleDateString('en-US', { weekday: 'narrow' })}</Label>
+                  <Label size={11} tint={active ? color.white : color.muted}>{date.toLocaleDateString('en-US', { weekday: weekdayLength })}</Label>
                   <Label size={15} tint={active ? color.white : color.olive}>{date.getDate()}</Label>
                   <Label size={13} face={font.bold} tint={active ? color.white : color.burnt}>{mark}</Label>
                 </View>;
@@ -888,7 +900,7 @@ function AppContent() {
             <Label size={14}>Rewards from us</Label>
             <View style={styles.dashboardGrid}>
               {['Complete 21 days', 'Complete a 2nd habit', 'Complete a 3rd habit', 'Complete 30 days', 'Complete 60 days', 'Complete 100 days'].map((label, index) =>
-                <View key={label} style={styles.milestone}>
+                <View key={label} style={[styles.milestone, { width: milestoneWidth }]}>
                   <View style={styles.iconTile}><Artwork name="milestoneGift" width={20} /></View>
                   <Label size={12} face={font.strong} style={{ textAlign: 'center' }}>{label}</Label>
                   <Label size={11} tint={color.muted}>{index === 0 && completed >= DAYS ? 'Milestone reached' : 'Locked'}</Label>
@@ -904,9 +916,9 @@ function AppContent() {
             </View>
             <Label size={14}>Badges</Label>
             <View style={styles.dashboardGrid}>
-              {milestones.map(([badge, requirement, count]) => <View key={badge} style={styles.milestone}>
+              {milestones.map(([badge, requirement, count]) => <View key={badge} style={[styles.milestone, { width: milestoneWidth }]}>
                 <View style={styles.iconTile}><Artwork name="badge" width={22} /></View>
-                <Label size={11} face={font.strong} tint={color.burnt}>{badge.toUpperCase()}</Label>
+                <Label size={11} face={font.strong} tint={color.burnt} style={{ textAlign: 'center' }}>{badge.toUpperCase()}</Label>
                 <Label size={12} tint={color.muted} style={{ textAlign: 'center' }}>{completed >= count ? 'Earned' : requirement}</Label>
               </View>)}
             </View>
@@ -986,7 +998,7 @@ function AppContent() {
         </>}
         {error !== '' && <Label tint={color.burnt} style={{ marginTop: 12 }}>{error}</Label>}
       </ScrollView>
-      {showingNav && <View style={[styles.nav, dashboard && { backgroundColor: color.white }]}>
+      {showingNav && <View style={styles.nav}>
         {navItem(home ? 'home' : 'homeOff', 'Home', 'home', home)}
         {navItem(['checkin', 'reflection', 'streak'].includes(screen) ? 'streakOn' : 'flame',
           'Streak', 'streak', ['checkin', 'reflection', 'streak'].includes(screen))}
@@ -1028,13 +1040,16 @@ const styles = StyleSheet.create({
   iconTile: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#FFF1DB' },
   dashboardGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
   dashboardTile: { backgroundColor: color.white, borderRadius: 17, padding: 16, flexBasis: '48%', gap: 4 },
-  calendarDay: { flex: 1, minHeight: 73, borderRadius: 24, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: color.white },
-  smallTap: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  calendarHeader: { flexDirection: 'row', alignItems: 'center', backgroundColor: color.white, borderRadius: 14 },
+  weekRange: { flex: 1, textAlign: 'center' },
+  calendarWeek: { flexDirection: 'row', alignItems: 'stretch', gap: 4 },
+  calendarDay: { flex: 1, minWidth: 0, minHeight: 73, paddingVertical: 8, borderRadius: 20, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: color.white },
+  smallTap: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   meter: { height: 9, borderRadius: 8, backgroundColor: color.line, overflow: 'hidden', marginTop: 10 },
   meterFill: { height: '100%', backgroundColor: color.orange, borderRadius: 8 },
   tabs: { padding: 3, flexDirection: 'row', gap: 4, borderRadius: 12, backgroundColor: color.white },
   tab: { flex: 1, padding: 9, borderRadius: 10, alignItems: 'center' },
-  milestone: { minHeight: 102, flexBasis: '31%', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 6, backgroundColor: color.white, borderRadius: 15 },
+  milestone: { minHeight: 110, alignItems: 'center', justifyContent: 'flex-start', padding: 10, gap: 6, backgroundColor: color.white, borderRadius: 15 },
   profileList: { backgroundColor: color.white, borderRadius: 18, overflow: 'hidden' },
   profileRow: { minHeight: 65, paddingHorizontal: 20, borderBottomColor: '#F4F2EE', borderBottomWidth: 1 },
   savedValue: { backgroundColor: color.white, borderRadius: 10, padding: 14, marginTop: 5 },
@@ -1053,8 +1068,8 @@ const styles = StyleSheet.create({
   buttonArrow: { position: 'absolute', right: 28 },
   firstButton: { alignSelf: 'center', width: '100%', maxWidth: 295, marginBottom: 14 },
   hero: { minHeight: 268, paddingVertical: 21, backgroundColor: color.white, borderRadius: 16, alignItems: 'center', gap: 10 },
-  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, height: 78, gap: 2 },
-  navItem: { width: 60, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  nav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, minHeight: 78, paddingVertical: 8, gap: 2 },
+  navItem: { flex: 1, maxWidth: 60, minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 4 },
   plus: { width: 56, height: 56, borderRadius: 28, backgroundColor: color.sage, alignItems: 'center', justifyContent: 'center' },
   categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 20, marginTop: 4 },
   category: { flexBasis: '47%', flexGrow: 1, minHeight: 100, borderRadius: 14, backgroundColor: color.white, paddingVertical: 11, paddingHorizontal: 19 },
