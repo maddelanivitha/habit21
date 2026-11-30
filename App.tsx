@@ -13,7 +13,8 @@ import {
   STORAGE_KEY, timeKey, type Category, type Habit, type Mood, type Status,
 } from './src/habit';
 import Picker from './src/Picker';
-import { scheduleReminders } from './src/reminders';
+import { clearHabitReminders, scheduleReminders } from './src/reminders';
+import { emptyProfile, FEEDBACK_KEY, PROFILE_KEY, readProfile, validateProfile, type Profile } from './src/profile';
 
 const color = {
   cream: '#FAF6EE', olive: '#40371D', orange: '#D98C4A', burnt: '#A65221',
@@ -61,7 +62,29 @@ const responses = [
 ] as const;
 
 const moodIcons = ['😄', '🙂', '😐', '😞', '😤'];
-type Screen = 'home' | 'category' | 'details' | 'reward' | 'commit' | 'checkin' | 'reflection' | 'streak' | 'rewards' | 'profile';
+const introSlides = [
+  ['It takes 21 days to build a habit', 'Give your new habit 21 days of daily practice.', 'introCalendar', 335, 280],
+  ['Try hard. Reward yourself.', 'You choose your habit. You choose your reward. 21 days later you go claim it.', 'introReward', 324, 294],
+  ['Habit + Reward = Completeness.', 'Simple. Personal. Built for people who actually want to finish what they start.', 'introTogether', 355, 298],
+] as const;
+
+const helpItems = [
+  ['How to track habits?', 'Open Home, tap Complete Day, then choose how today went. Your check-ins show up in Streak and your reflections in Journal.'],
+  ['How to set reminders?', 'Choose a daily reminder time when you create your habit. On iPhone, allow notifications when prompted.'],
+  ['How to earn rewards?', 'Choose a personal reward when you create your habit. Log 21 completed days to reach your reward and earn the Seed Badge.'],
+  ['Account & Privacy', 'Your profile, habits, and check-ins are saved on this device. Use Profile to edit your details or delete your data.'],
+] as const;
+
+const milestones = [
+  ['Seed Badge', 'Complete 21 days', 21],
+  ['Spark Badge', 'Complete a 2nd habit', Infinity],
+  ['Force Badge', 'Complete a 3rd habit', Infinity],
+  ['Edge Badge', 'Complete 10 days', 10],
+  ['Icon Badge', 'Complete 60 days', 60],
+  ['Legacy Badge', 'Complete 100 days', 100],
+] as const;
+
+type Screen = 'welcome' | 'intro' | 'begin' | 'personal' | 'editName' | 'email' | 'phone' | 'help' | 'feedback' | 'delete' | 'journal' | 'home' | 'category' | 'details' | 'reward' | 'commit' | 'checkin' | 'reflection' | 'streak' | 'rewards' | 'profile';
 type Art = keyof typeof art;
 
 function Label({ children, size = 15, face = font.normal, tint = color.olive, style }: {
@@ -98,15 +121,16 @@ function Heading({ title, subtitle, accent = false }: { title: string; subtitle:
   </View>;
 }
 
-function Field({ label, value, placeholder, onChange, onPress, icon }: {
+function Field({ label, value, placeholder, onChange, onPress, icon, keyboardType = 'default' }: {
   label: string; value: string; placeholder: string; onChange?: (value: string) => void;
-  onPress?: () => void; icon?: Art;
+  onPress?: () => void; icon?: Art; keyboardType?: 'default' | 'phone-pad' | 'email-address';
 }) {
   return <View style={{ gap: 3 }}>
     <Label size={12} tint={color.orange}>{label}</Label>
     {onChange ? (
       <TextInput accessibilityLabel={label} placeholder={placeholder} placeholderTextColor="#A5A193"
-        value={value} onChangeText={onChange} maxLength={100} returnKeyType="done" style={styles.field} />
+        value={value} onChangeText={onChange} keyboardType={keyboardType}
+        autoCapitalize={keyboardType === 'default' ? 'sentences' : 'none'} maxLength={100} returnKeyType="done" style={styles.field} />
     ) : (
       <Pressable accessibilityRole="button" accessibilityLabel={value ? label + ', ' + value : label}
         onPress={onPress} style={[styles.field, styles.row]}>
@@ -128,7 +152,16 @@ function AppContent() {
   const [habit, setHabit] = useState<Habit | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [screen, setScreen] = useState<Screen>('home');
+  const [screen, setScreen] = useState<Screen>('welcome');
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile);
+  const [emailConfirmation, setEmailConfirmation] = useState('');
+  const [introIndex, setIntroIndex] = useState(0);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [rewardTab, setRewardTab] = useState<'gifts' | 'badges'>('gifts');
+  const [expandedHelp, setExpandedHelp] = useState<number>();
+  const [feedback, setFeedback] = useState('');
+  const [deleteInput, setDeleteInput] = useState('');
   const [category, setCategory] = useState<Category>('Fitness');
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -149,8 +182,15 @@ function AppContent() {
   async function restore() {
     setLoadError(false);
     try {
-      const saved = readHabit(await AsyncStorage.getItem(STORAGE_KEY));
+      const [habitValue, profileValue] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_KEY), AsyncStorage.getItem(PROFILE_KEY),
+      ]);
+      const saved = readHabit(habitValue);
+      const savedProfile = readProfile(profileValue);
       setHabit(saved);
+      setProfile(savedProfile);
+      setProfileDraft(savedProfile ?? emptyProfile);
+      setScreen(savedProfile ? 'home' : saved ? 'personal' : 'welcome');
       if (saved && Platform.OS === 'ios') {
         void scheduleReminders(saved, false).catch(() => setNotice('Your reminder time is saved. Alerts could not be scheduled.'));
       }
@@ -171,6 +211,77 @@ function AppContent() {
   function navigate(next: Screen) {
     setError('');
     setScreen(next);
+  }
+
+  function editProfile(next: Screen) {
+    setProfileDraft(profile ?? emptyProfile);
+    setEmailConfirmation('');
+    navigate(next);
+  }
+
+  async function saveProfile(next: Screen) {
+    if (saving.current) return;
+    const result = validateProfile(profileDraft);
+    if ('error' in result) return setError(result.error);
+    if (screen === 'email' && result.profile.email !== emailConfirmation.trim()) {
+      return setError('The email addresses must match.');
+    }
+    saving.current = true;
+    setBusy(true);
+    try {
+      await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(result.profile));
+      setProfile(result.profile);
+      navigate(next);
+    } catch {
+      setError('Couldn’t save your profile. Try again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function saveFeedback() {
+    if (!feedback.trim() || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      await AsyncStorage.setItem(FEEDBACK_KEY, feedback.trim());
+      setError('Feedback saved on this device.');
+    } catch {
+      setError('Couldn’t save your feedback. Try again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function deleteData() {
+    if (deleteInput !== 'DELETE' || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      await clearHabitReminders();
+      await AsyncStorage.multiRemove([STORAGE_KEY, PROFILE_KEY, FEEDBACK_KEY]);
+      setHabit(null);
+      setProfile(null);
+      setProfileDraft(emptyProfile);
+      setName('');
+      setReward('');
+      setStartDate('');
+      setReminder('');
+      setNotice('');
+      setFeedback('');
+      setDeleteInput('');
+      setWeekOffset(0);
+      setRewardTab('gifts');
+      setIntroIndex(0);
+      navigate('welcome');
+    } catch {
+      setError('Couldn’t delete your data. Try again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
   }
 
   async function save(next: Habit, destination: Screen, afterSave?: () => void) {
@@ -273,14 +384,37 @@ function AppContent() {
   const day = habit ? dayNumber(habit.startDate, today) : 0;
   const progress = habit ? getProgress(habit, today) : undefined;
   const currentCheck = habit?.checkIns[today];
-  const showingNav = !['details', 'reward'].includes(screen);
+  const showingNav = ['home', 'category', 'commit', 'checkin', 'reflection', 'streak', 'rewards', 'profile'].includes(screen);
   const adding = ['category', 'details', 'reward', 'commit'].includes(screen);
   const home = screen === 'home';
-  const title = adding ? 'Habit' : screen === 'rewards' ? 'Rewards' : screen === 'profile' ? 'Profile' : 'Streak';
+  const pageTitles: Partial<Record<Screen, string>> = {
+    rewards: 'Rewards', profile: 'Profile', editName: 'Your name', email: 'Email', phone: 'Phone',
+    help: 'Help', feedback: 'Feedback', delete: 'Delete Account', journal: 'Journal', personal: 'Your profile',
+  };
+  const title = adding ? 'Habit' : pageTitles[screen] ?? 'Streak';
+  const firstName = profile?.name.split(/\s+/)[0];
+  const onboarding = ['welcome', 'intro', 'begin'].includes(screen);
+  const dashboard = screen === 'streak' || screen === 'rewards';
+  const completed = progress?.completed ?? 0;
+  const remaining = DAYS - completed;
+  const [slideTitle, slideText, slideArt, slideWidth, slideHeight] = introSlides[introIndex];
+  const weekStart = localDate(today);
+  weekStart.setDate(weekStart.getDate() - weekStart.getDay() + weekOffset * 7);
+  const weekDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart);
+    date.setDate(date.getDate() + index);
+    return date;
+  });
+  const journalEntries = progress?.days.filter(item => {
+    const entry = habit?.checkIns[item.key];
+    return entry?.mood || entry?.reflection;
+  }) ?? [];
 
   function goBack() {
     const previous: Partial<Record<Screen, Screen>> = {
       details: 'category', reward: 'details', commit: 'reward', reflection: 'streak',
+      editName: 'profile', email: 'profile', phone: 'profile', help: 'profile', feedback: 'profile',
+      delete: 'profile', journal: 'streak', personal: 'begin',
     };
     navigate(previous[screen] ?? 'home');
   }
@@ -320,6 +454,26 @@ function AppContent() {
     </View>;
   }
 
+  function rowAction(label: string, onPress: () => void, destructive = false) {
+    return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.row, styles.profileRow]}>
+      <Label size={16} tint={destructive ? '#BB3737' : color.olive}>{label}</Label>
+      <Label size={23} tint={color.sage}>›</Label>
+    </Pressable>;
+  }
+
+  function rewardProgress() {
+    return <View style={styles.dashboardCard}>
+      <Label size={14}>Your Reward</Label>
+      <View style={[styles.row, { gap: 10, marginTop: 12 }]}>
+        <Label tint={color.muted} style={{ flex: 1 }}>{habit?.reward ?? 'Choose a Day 21 reward when you start'}</Label>
+        {!!habit && <Label size={13} tint={color.burnt}>{remaining ? remaining + ' days to go' : 'Reward unlocked'}</Label>}
+      </View>
+      <View style={styles.meter}>
+        <View style={[styles.meterFill, { width: `${completed / DAYS * 100}%` }]} />
+      </View>
+    </View>;
+  }
+
   function rewardStrip() {
     return <View style={styles.rewardStrip}>
       <Label size={11} face={font.medium}>YOUR REWARD IS WAITING</Label>
@@ -335,28 +489,79 @@ function AppContent() {
   }
 
   return (
-    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+    <KeyboardAvoidingView style={[styles.root, dashboard && { backgroundColor: '#FFF1DB' }, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style="dark" />
-      <View style={[styles.header, home && styles.homeHeader]}>
+      {!onboarding && <View style={[styles.header, home && styles.homeHeader, dashboard && styles.dashboardHeader]}>
         {home
           ? <Artwork name="logo" width={138} height={68} />
-          : <>
+          : dashboard ? <Label size={30}>{title}</Label> : <>
             <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={goBack} hitSlop={8} style={styles.back}>
               <Artwork name="back" width={10} height={17} />
             </Pressable>
             <Label face={font.serif} size={24}>{title}</Label>
           </>}
-        <Pressable accessibilityRole="button" accessibilityLabel="Open profile"
-          onPress={() => navigate('profile')} style={styles.avatar}>
-          <Artwork name="avatar" width={43} height={38} />
-        </Pressable>
-      </View>
-      <ScrollView key={screen} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
+        {!dashboard && !['profile', 'personal', 'editName', 'email', 'phone', 'help', 'feedback', 'delete'].includes(screen) &&
+          <Pressable accessibilityRole="button" accessibilityLabel="Open profile"
+            onPress={() => navigate('profile')} style={styles.avatar}>
+            <Artwork name="avatar" width={43} height={38} />
+          </Pressable>}
+      </View>}
+      <ScrollView key={screen + (screen === 'intro' ? introIndex : '')} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, ['checkin', 'reflection', 'streak'].includes(screen) && { paddingHorizontal: 20 }]}>
+        {(screen === 'welcome' || screen === 'begin') && <>
+          <View style={{ flex: 5, minHeight: 100 }} />
+          <View style={styles.center}>
+            <Artwork name="introLogo" width={266} height={124} />
+            <Label size={15} tint={color.burnt} style={{ textAlign: 'center', marginTop: -21 }}>
+              Build any habit in 21 days. <Label size={15} tint={color.orange}>Earn your reward.</Label>
+            </Label>
+          </View>
+          <View style={{ flex: 4, minHeight: 70 }} />
+          <Button title={screen === 'welcome' ? 'Continue' : 'Get Started'} dark
+            onPress={() => navigate(screen === 'welcome' ? 'intro' : 'personal')}
+            style={{ width: 175, alignSelf: 'center', marginBottom: 100 }} />
+        </>}
+        {screen === 'intro' && <>
+          <View style={{ marginTop: 84 }}>
+            <Label face={font.italic} size={40} style={{ lineHeight: 47 }}>{slideTitle}</Label>
+            <Label size={14} style={{ marginTop: 4 }}>{slideText}</Label>
+          </View>
+          <View style={[styles.center, { flex: 1, minHeight: 300, marginVertical: 18 }]}>
+            <Image source={art[slideArt]} resizeMode="contain" accessible={false}
+              style={{ width: '100%', maxWidth: slideWidth, height: slideHeight }} />
+          </View>
+          <View style={styles.introDots} accessibilityLabel={`Page ${introIndex + 1} of 3`}>
+            {introSlides.map((_, index) => <View key={index} style={[styles.introDot,
+              { backgroundColor: introIndex === index ? color.sage : color.burnt }]} />)}
+          </View>
+          <View style={[styles.row, { marginBottom: 28 }]}>
+            <Pressable accessibilityRole="button" onPress={() => introIndex ? setIntroIndex(introIndex - 1) : navigate('welcome')}
+              style={{ padding: 10 }}><Label tint={color.muted}>Back</Label></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next" style={styles.introNext}
+              onPress={() => introIndex === introSlides.length - 1 ? navigate('begin') : setIntroIndex(introIndex + 1)}>
+              <Artwork name="arrow" width={20} />
+            </Pressable>
+          </View>
+        </>}
+        {screen === 'personal' && <>
+          <View style={{ alignItems: 'center', marginBottom: 26 }}>
+            <Artwork name="profilePortrait" width={71} height={67} />
+          </View>
+          <Heading title="Make it yours" subtitle="Add your name and any contact details you want on your profile." />
+          <View style={{ gap: 15 }}>
+            <Field label="Your name" placeholder="Enter your name" value={profileDraft.name}
+              onChange={value => setProfileDraft({ ...profileDraft, name: value })} />
+            <Field label="Email (optional)" placeholder="Enter your email" value={profileDraft.email} keyboardType="email-address"
+              onChange={value => setProfileDraft({ ...profileDraft, email: value })} />
+            <Field label="Phone (optional)" placeholder="Enter your phone number" value={profileDraft.phone} keyboardType="phone-pad"
+              onChange={value => setProfileDraft({ ...profileDraft, phone: value })} />
+          </View>
+          <Button title="Save and continue" disabled={busy} onPress={() => void saveProfile('home')} style={{ marginTop: 36 }} />
+        </>}
         {home && !habit && <>
           <View style={{ marginTop: 20, marginBottom: 17 }}>
-            <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>Hi, Abby.</Label>
+            <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>{firstName ? `Hi, ${firstName}.` : 'Welcome.'}</Label>
             <Label face={font.subtitle} size={13} tint={color.orange}>Ready to build your first habit</Label>
           </View>
           <View style={styles.hero}>
@@ -370,7 +575,7 @@ function AppContent() {
         </>}
         {home && habit && <>
           <View style={{ marginTop: 14, marginBottom: 32 }}>
-            <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>Good Morning Abby!</Label>
+            <Label face={font.greeting} size={32} style={{ lineHeight: 38 }}>{firstName ? `Hi, ${firstName}!` : 'Welcome back!'}</Label>
             <Label face={font.subtitle} size={13} tint={color.orange}>
               {day < 1 ? 'Your journey starts ' + displayDate(habit.startDate, true)
                 : day > DAYS ? 'Your 21-day journey is complete' : `Day ${day} of your journey to build a better you`}
@@ -528,28 +733,215 @@ function AppContent() {
           <Button title="Save" compact disabled={busy} onPress={() => void save(setReflection(habit, activeDay, mood, reflection), 'home')}
             style={{ width: 102, minHeight: 45, alignSelf: 'center', marginTop: 54 }} />
         </>}
-        {screen === 'streak' && <>
-          {habit ? <>
-            <Label face={font.serif} size={24}>{habit.name}</Label>
-            <View style={{ marginVertical: 20 }}>{stats()}</View>
-            {progressBar()}
-            {day >= 1 && day <= DAYS && <>
-              <Button title={currentCheck ? 'Review today’s check-in' : 'Complete Day ' + day}
-                onPress={openCheckIn} style={{ marginTop: 24 }} />
-              {currentCheck && currentCheck.status !== 'later' &&
-                <Button title="View today’s reflection" onPress={() => openReflection(today)} style={{ marginTop: 12 }} />}
-            </>}
-            {day < 1 && <Label style={{ marginTop: 20 }}>Starts {displayDate(habit.startDate)}</Label>}
-          </> : <Label>Start your first habit to track your streak.</Label>}
-        </>}
-        {screen === 'rewards' && (habit ? rewardStrip() : <Label>Your Day 21 reward will appear here.</Label>)}
+        {screen === 'streak' && <View style={{ gap: 20 }}>
+          <View style={[styles.dashboardCard, styles.row]}>
+            <View style={[styles.inline, { flex: 1, paddingRight: 12, gap: 16 }]}>
+              <View style={styles.iconTile}><Artwork name="streakOn" /></View>
+              <View style={{ flex: 1 }}>
+                <Label face={font.strong}>{habit?.name ?? 'Your first habit'}</Label>
+                {!habit && <Label size={13} tint={color.muted}>Your streak starts with your first check-in.</Label>}
+              </View>
+            </View>
+            <Label size={42} face={font.bold} tint={color.burnt}>{progress?.current ?? 0}</Label>
+          </View>
+          <View style={{ gap: 8 }}>
+            <View style={styles.row}>
+              <Label size={14}>Streak Calendar</Label>
+              <View style={styles.inline}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Previous week"
+                  onPress={() => setWeekOffset(weekOffset - 1)} style={styles.smallTap}><Label size={20}>‹</Label></Pressable>
+                <Label size={13}>{weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Label>
+                <Pressable accessibilityRole="button" accessibilityLabel="Next week"
+                  onPress={() => setWeekOffset(weekOffset + 1)} style={styles.smallTap}><Label size={20}>›</Label></Pressable>
+              </View>
+            </View>
+            <View style={[styles.row, { gap: 5 }]}>
+              {weekDays.map(date => {
+                const key = dayKey(date);
+                const entry = habit?.checkIns[key];
+                const active = key === today;
+                const mark = entry ? { yes: '✓', later: '·', missed: '×' }[entry.status] : ' ';
+                return <View key={key} accessible accessibilityLabel={`${displayDate(key)}, ${entry?.status ?? 'no check-in'}`}
+                  style={[styles.calendarDay, active && { backgroundColor: color.burnt }]}>
+                  <Label size={11} tint={active ? color.white : color.muted}>{date.toLocaleDateString('en-US', { weekday: 'narrow' })}</Label>
+                  <Label size={15} tint={active ? color.white : color.olive}>{date.getDate()}</Label>
+                  <Label size={13} face={font.bold} tint={active ? color.white : color.burnt}>{mark}</Label>
+                </View>;
+              })}
+            </View>
+          </View>
+          <View style={{ gap: 12 }}>
+            <Label size={14}>Stats</Label>
+            <View style={styles.dashboardGrid}>
+              {([['Current', progress?.current], ['Best', progress?.best], ['Total', progress?.completed], ['Missed', progress?.missed]] as const)
+                .map(([label, value]) => <View key={label} style={styles.dashboardTile}>
+                  <Label size={12} tint={color.muted}>{label}</Label>
+                  <Label size={26} face={font.strong}>{value ?? 0}</Label>
+                </View>)}
+            </View>
+          </View>
+          {rewardProgress()}
+          <View style={{ gap: 12 }}>
+            <View style={styles.row}>
+              <Label size={14}>Journal</Label>
+              <Pressable accessibilityRole="button" onPress={() => navigate('journal')} style={{ padding: 5 }}>
+                <Label size={13} tint={color.burnt}>View All</Label>
+              </Pressable>
+            </View>
+            <View style={styles.dashboardCard}>
+              <Label face={font.medium}>{journalEntries.length ? 'Latest reflection' : 'Your reflections start here'}</Label>
+              <Label tint={color.muted} style={{ marginTop: 8 }}>
+                {journalEntries.length && habit ? habit.checkIns[journalEntries.at(-1)!.key].reflection || 'Mood logged'
+                  : 'After a check-in, write a few words about how your habit felt.'}
+              </Label>
+            </View>
+          </View>
+          {!habit && <Button title="Start my first habit" dark onPress={() => navigate('category')} />}
+          {habit && day >= 1 && day <= DAYS && <Button dark title={currentCheck ? 'Review today’s check-in' : 'Log Today'} onPress={openCheckIn} />}
+          {habit && day < 1 && <Label>Starts {displayDate(habit.startDate)}</Label>}
+        </View>}
+        {screen === 'journal' && <View style={{ gap: 16 }}>
+          <View style={[styles.row, { padding: 12 }]}>
+            <View style={{ flex: 1, maxWidth: 265, paddingRight: 12 }}>
+              <Label tint={color.burnt}>{habit?.name ?? 'Your first habit'}</Label>
+              <View style={styles.meter}><View style={[styles.meterFill, { width: `${completed / DAYS * 100}%` }]} /></View>
+            </View>
+            <View style={styles.inline}>
+              <Label face={font.bold} size={24}>{progress?.current ?? 0}</Label><Artwork name="fire" />
+            </View>
+          </View>
+          {journalEntries.length === 0 && <View style={[styles.dashboardCard, styles.center]}>
+            <Artwork name="introCalendar" width={168} height={140} />
+            <Label face={font.serif} size={22}>No reflections yet</Label>
+            <Label tint={color.muted} style={{ textAlign: 'center' }}>Your notes will appear here after you save a reflection.</Label>
+          </View>}
+          {[...journalEntries].reverse().map(({ index, key }) => {
+            const entry = habit!.checkIns[key];
+            return <Pressable key={key} accessibilityRole="button" onPress={() => openReflection(key)}
+              style={[styles.dashboardCard, styles.row, { gap: 10 }]}>
+              <View style={{ flex: 1 }}>
+                <Label tint={color.burnt} face={font.medium}>Day {index + 1}</Label>
+                <Label size={13}>{entry.reflection || entry.mood}</Label>
+              </View>
+              {entry.mood && <Text style={{ fontSize: 24 }}>{moodIcons[moods.indexOf(entry.mood)]}</Text>}
+            </Pressable>;
+          })}
+        </View>}
+        {screen === 'rewards' && <View style={{ gap: 22 }}>
+          <View style={styles.tabs}>
+            {(['gifts', 'badges'] as const).map(tab => <Pressable key={tab} accessibilityRole="tab"
+              accessibilityState={{ selected: rewardTab === tab }} onPress={() => setRewardTab(tab)}
+              style={[styles.tab, rewardTab === tab && { backgroundColor: color.burnt }]}>
+              <Label tint={rewardTab === tab ? color.white : color.burnt} face={font.strong}>{tab === 'gifts' ? 'Rewards' : 'Badges'}</Label>
+            </Pressable>)}
+          </View>
+          {rewardTab === 'gifts' ? <>
+            {rewardProgress()}
+            {!habit && <View style={[styles.dashboardCard, styles.center]}>
+              <Artwork name="introTogether" width={178} height={149} />
+              <Label face={font.serif} size={22}>Give yourself something to work toward</Label>
+              <Button title="Start my first habit" onPress={() => navigate('category')} />
+            </View>}
+            <Label size={14}>Rewards from us</Label>
+            <View style={styles.dashboardGrid}>
+              {['Complete 21 days', 'Complete a 2nd habit', 'Complete a 3rd habit', 'Complete 30 days', 'Complete 60 days', 'Complete 100 days'].map((label, index) =>
+                <View key={label} style={styles.milestone}>
+                  <View style={styles.iconTile}><Artwork name="milestoneGift" width={20} /></View>
+                  <Label size={12} face={font.strong} style={{ textAlign: 'center' }}>{label}</Label>
+                  <Label size={11} tint={color.muted}>{index === 0 && completed >= DAYS ? 'Milestone reached' : 'Locked'}</Label>
+                </View>)}
+            </View>
+          </> : <>
+            <View style={styles.dashboardCard}>
+              <Label size={14}>Certification of Completion</Label>
+              <View style={[styles.inline, { gap: 16, marginTop: 12 }]}>
+                <View style={styles.iconTile}><Artwork name={completed >= DAYS ? 'badge' : 'lock'} /></View>
+                <Label style={{ flex: 1 }} tint={color.muted}>{completed >= DAYS ? '21-day habit completed' : 'Complete 21 days to earn your certificate'}</Label>
+              </View>
+            </View>
+            <Label size={14}>Badges</Label>
+            <View style={styles.dashboardGrid}>
+              {milestones.map(([badge, requirement, count]) => <View key={badge} style={styles.milestone}>
+                <View style={styles.iconTile}><Artwork name="badge" width={22} /></View>
+                <Label size={11} face={font.strong} tint={color.burnt}>{badge.toUpperCase()}</Label>
+                <Label size={12} tint={color.muted} style={{ textAlign: 'center' }}>{completed >= count ? 'Earned' : requirement}</Label>
+              </View>)}
+            </View>
+          </>}
+        </View>}
         {screen === 'profile' && <>
-          <Label face={font.serif} size={24}>Abby</Label>
-          <Label tint={color.muted}>Habit 21</Label>
+          <Pressable accessibilityRole="button" accessibilityLabel="Edit name" onPress={() => editProfile('editName')}
+            style={{ alignItems: 'center', marginTop: 16, marginBottom: 26, gap: 12 }}>
+            <Artwork name="profilePortrait" width={71} height={67} />
+            <Label face={font.medium}>{profile?.name}</Label>
+          </Pressable>
+          <View style={styles.profileList}>
+            {rowAction('Email', () => editProfile('email'))}
+            {rowAction('Phone', () => editProfile('phone'))}
+            {rowAction('Help', () => { setExpandedHelp(undefined); navigate('help'); })}
+            {rowAction('Feedback', () => {
+              void AsyncStorage.getItem(FEEDBACK_KEY).then(value => setFeedback(value ?? '')).catch(() => {});
+              navigate('feedback');
+            })}
+            {rowAction('Delete Account', () => { setDeleteInput(''); navigate('delete'); }, true)}
+          </View>
+        </>}
+        {screen === 'editName' && <>
+          <Field label="Name" placeholder="Enter your name" value={profileDraft.name}
+            onChange={value => setProfileDraft({ ...profileDraft, name: value })} />
+          <Button title="Save Changes" disabled={busy} onPress={() => void saveProfile('profile')} style={{ marginTop: 32 }} />
+        </>}
+        {screen === 'email' && <View style={{ gap: 16 }}>
+          <Heading title="Update your Email Address" subtitle="Update the email saved in your profile on this device." />
+          <View>
+            <Label size={12}>Current Email</Label>
+            <Label style={styles.savedValue}>{profile?.email || 'No email added'}</Label>
+          </View>
+          <Field label="New Email Address" placeholder="Enter new email" keyboardType="email-address"
+            value={profileDraft.email} onChange={value => setProfileDraft({ ...profileDraft, email: value })} />
+          <Field label="Confirm New Email Address" placeholder="Re-enter new email" keyboardType="email-address"
+            value={emailConfirmation} onChange={setEmailConfirmation} />
+          <Button title="Save Changes" disabled={busy} onPress={() => void saveProfile('profile')} style={{ marginTop: 95 }} />
+        </View>}
+        {screen === 'phone' && <View style={{ gap: 16 }}>
+          <Heading title="Update Phone Number" subtitle="Enter the full number, including the country code if needed." />
+          <View>
+            <Label size={12}>Current Phone</Label>
+            <Label style={styles.savedValue}>{profile?.phone || 'No phone added'}</Label>
+          </View>
+          <Field label="New Phone Number" placeholder="+1 555 019 0000" keyboardType="phone-pad"
+            value={profileDraft.phone} onChange={value => setProfileDraft({ ...profileDraft, phone: value })} />
+          <Button title="Save Phone" disabled={busy} onPress={() => void saveProfile('profile')} style={{ marginTop: 110 }} />
+        </View>}
+        {screen === 'help' && <View style={styles.profileList}>
+          {helpItems.map(([question, answer], index) => <View key={question}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: expandedHelp === index }}
+              onPress={() => setExpandedHelp(expandedHelp === index ? undefined : index)} style={[styles.row, styles.profileRow]}>
+              <Label>{question}</Label><Label tint={color.burnt}>{expandedHelp === index ? '−' : '+'}</Label>
+            </Pressable>
+            {expandedHelp === index && <Label tint={color.muted} style={{ padding: 18 }}>{answer}</Label>}
+          </View>)}
+        </View>}
+        {screen === 'feedback' && <>
+          <Heading title="Share your feedback" subtitle="Keep a note about what you’d like to improve. This draft stays on your device." />
+          <TextInput accessibilityLabel="Feedback message" multiline maxLength={2000} value={feedback}
+            onChangeText={value => { setFeedback(value); setError(''); }}
+            placeholder="Write your feedback..." placeholderTextColor={color.muted}
+            style={[styles.field, { minHeight: 138, textAlignVertical: 'top' }]} />
+          <Button title="Save Feedback" disabled={busy || !feedback.trim()} onPress={() => void saveFeedback()} style={{ marginTop: 32 }} />
+        </>}
+        {screen === 'delete' && <>
+          <Heading title="We are sad to see you go" subtitle="Your local profile, habit, and progress will be permanently deleted from this device." />
+          <Field label="To confirm, type DELETE below" placeholder="Type DELETE" value={deleteInput} onChange={setDeleteInput} />
+          <Button title="Delete Permanently" disabled={busy || deleteInput !== 'DELETE'} onPress={() => void deleteData()}
+            style={{ marginTop: 80, backgroundColor: deleteInput === 'DELETE' ? '#BB3737' : color.muted }} />
+          <Pressable accessibilityRole="button" onPress={() => navigate('profile')} style={{ alignSelf: 'center', padding: 16 }}>
+            <Label tint={color.burnt}>Cancel and go back</Label>
+          </Pressable>
         </>}
         {error !== '' && <Label tint={color.burnt} style={{ marginTop: 12 }}>{error}</Label>}
       </ScrollView>
-      {showingNav && <View style={styles.nav}>
+      {showingNav && <View style={[styles.nav, dashboard && { backgroundColor: color.white }]}>
         {navItem(home ? 'home' : 'homeOff', 'Home', 'home', home)}
         {navItem(['checkin', 'reflection', 'streak'].includes(screen) ? 'streakOn' : 'flame',
           'Streak', 'streak', ['checkin', 'reflection', 'streak'].includes(screen))}
@@ -583,6 +975,24 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  introDots: { flexDirection: 'row', justifyContent: 'center', gap: 4, marginBottom: 20 },
+  introDot: { width: 10, height: 10, borderRadius: 5 },
+  introNext: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.olive, alignItems: 'center', justifyContent: 'center' },
+  dashboardHeader: { alignItems: 'flex-start', paddingHorizontal: 24 },
+  dashboardCard: { backgroundColor: color.white, borderRadius: 20, padding: 20 },
+  iconTile: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#FFF1DB' },
+  dashboardGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
+  dashboardTile: { backgroundColor: color.white, borderRadius: 17, padding: 16, flexBasis: '48%', gap: 4 },
+  calendarDay: { flex: 1, minHeight: 73, borderRadius: 24, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: color.white },
+  smallTap: { minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  meter: { height: 9, borderRadius: 8, backgroundColor: color.line, overflow: 'hidden', marginTop: 10 },
+  meterFill: { height: '100%', backgroundColor: color.orange, borderRadius: 8 },
+  tabs: { padding: 3, flexDirection: 'row', gap: 4, borderRadius: 12, backgroundColor: color.white },
+  tab: { flex: 1, padding: 9, borderRadius: 10, alignItems: 'center' },
+  milestone: { minHeight: 102, flexBasis: '31%', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 6, backgroundColor: color.white, borderRadius: 15 },
+  profileList: { backgroundColor: color.white, borderRadius: 18, overflow: 'hidden' },
+  profileRow: { minHeight: 65, paddingHorizontal: 20, borderBottomColor: '#F4F2EE', borderBottomWidth: 1 },
+  savedValue: { backgroundColor: color.white, borderRadius: 10, padding: 14, marginTop: 5 },
   root: { flex: 1, backgroundColor: color.cream },
   center: { alignItems: 'center', justifyContent: 'center', gap: 14 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

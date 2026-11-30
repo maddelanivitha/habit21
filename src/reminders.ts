@@ -23,3 +23,13 @@ export async function scheduleReminders(habit: Habit, askForPermission = true): 
   }
   return true;
 }
+
+export async function clearHabitReminders() {
+  if (Platform.OS !== 'ios') return;
+  const notifications = await import('expo-notifications');
+  for (const request of await notifications.getAllScheduledNotificationsAsync()) {
+    if (request.identifier.startsWith('habit21-')) {
+      await notifications.cancelScheduledNotificationAsync(request.identifier);
+    }
+  }
+}
