@@ -7,7 +7,7 @@ export default function Picker({ mode, value, onChange }: PickerProps) {
     type={mode}
     min={mode === 'date' ? dayKey(new Date()) : undefined}
     value={mode === 'date' ? dayKey(value) : timeKey(value)}
-    style={{ padding: 14, fontSize: 18, marginBlock: 12 }}
+    style={{ alignSelf: 'center', boxSizing: 'border-box', maxWidth: '100%', padding: 14, fontSize: 18, marginBlock: 12 }}
     onChange={event => {
       if (!event.target.value) return;
       onChange(mode === 'date' ? localDate(event.target.value) : localDate(dayKey(value), event.target.value));

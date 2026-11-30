@@ -806,12 +806,14 @@ function AppContent() {
             </View>
             <View style={[styles.row, { alignItems: 'flex-start', gap: 8 }]}>
               {([['START', displayDate(startDate, true)], ['REMINDER', displayTime(reminder)], ['DURATION', Number(durationDraft) + ' days']]).map(([tag, value]) =>
-                <View key={tag} style={{ flex: 1, gap: 5 }}>
-                  <Label size={11} face={font.strong}>{tag}</Label><Label size={13} tint={color.burnt}>{value}</Label>
+                <View key={tag} style={styles.commitDetail}>
+                  <Label size={11} face={font.strong} style={styles.centerText}>{tag}</Label>
+                  <Label size={13} tint={color.burnt} style={styles.centerText}>{value}</Label>
                 </View>)}
             </View>
           </View>
-          <Button title="Let’s Begin Day 1" onPress={commit} disabled={busy} style={{ marginTop: 209 }} />
+          <View style={styles.commitSpacer} />
+          <Button title="Let’s Begin Day 1" onPress={commit} disabled={busy} />
         </>}
         {screen === 'checkin' && habit && <>
           <Label face={font.serif} size={24}>{habit.name}</Label>
@@ -1098,11 +1100,19 @@ function AppContent() {
         <View style={styles.overlay}>
           <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.row}>
-              <Pressable accessibilityRole="button" onPress={() => setPicker(undefined)} hitSlop={8}><Label tint={color.muted}>Cancel</Label></Pressable>
-              <Label face={font.serif} size={20}>{picker === 'date' ? 'Start Date' : 'Reminder Time'}</Label>
-              <Pressable accessibilityRole="button" onPress={acceptPicker} hitSlop={8}><Label tint={color.burnt} face={font.strong}>Done</Label></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => setPicker(undefined)} style={styles.pickerAction}>
+                <Label tint={color.muted}>Cancel</Label>
+              </Pressable>
+              <Label face={font.serif} size={20} style={[styles.centerText, { flex: 1 }]}>
+                {picker === 'date' ? 'Start Date' : 'Reminder Time'}
+              </Label>
+              <Pressable accessibilityRole="button" onPress={acceptPicker} style={[styles.pickerAction, { alignItems: 'flex-end' }]}>
+                <Label tint={color.burnt} face={font.strong}>Done</Label>
+              </Pressable>
             </View>
-            {picker && <Picker mode={picker} value={pickerValue} onChange={setPickerValue} />}
+            {picker && <View style={styles.pickerBody}>
+              <Picker mode={picker} value={pickerValue} onChange={setPickerValue} />
+            </View>}
             {error !== '' && <Label tint={color.burnt}>{error}</Label>}
           </View>
         </View>
@@ -1164,6 +1174,11 @@ const styles = StyleSheet.create({
   why: { marginTop: 124, borderRadius: 8, backgroundColor: color.white, padding: 10, minHeight: 69, flexDirection: 'row', alignItems: 'center' },
   rewardGrid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 18 },
   idea: { flexBasis: '47%', flexGrow: 1, minHeight: 53, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 13, backgroundColor: color.white },
+  centerText: { textAlign: 'center' },
+  commitDetail: { flex: 1, minWidth: 0, gap: 5 },
+  commitSpacer: { flexGrow: 1, minHeight: 24 },
+  pickerAction: { width: 68, minHeight: 44, justifyContent: 'center' },
+  pickerBody: { alignItems: 'center' },
   commitCard: { backgroundColor: color.summary, paddingHorizontal: 14, paddingVertical: 18, borderRadius: 14, minHeight: 252 },
   categoryPill: { backgroundColor: color.burnt, paddingHorizontal: 23, paddingVertical: 5, borderRadius: 24 },
   commitReward: { marginTop: 8, marginBottom: 17, borderTopWidth: 1, borderBottomWidth: 1, borderColor: color.olive, paddingVertical: 20 },

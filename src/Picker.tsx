@@ -10,6 +10,7 @@ export default function Picker({ mode, value, onChange }: PickerProps) {
   return <DateTimePicker
     mode={mode}
     display="spinner"
+    style={{ alignSelf: 'center', maxWidth: '100%' }}
     value={value}
     themeVariant="light"
     minimumDate={mode === 'date' ? new Date(new Date().setHours(0, 0, 0, 0)) : undefined}
