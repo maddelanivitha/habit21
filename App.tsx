@@ -13,6 +13,7 @@ import {
   STORAGE_KEY, timeKey, type Category, type Habit, type Mood, type Status,
 } from './src/habit';
 import Picker from './src/Picker';
+import { chooseProfilePhoto } from './src/profilePhoto';
 import { clearHabitReminders, scheduleReminders } from './src/reminders';
 import { emptyProfile, FEEDBACK_KEY, PROFILE_KEY, readProfile, validateProfile, type Profile } from './src/profile';
 
@@ -95,6 +96,13 @@ function Label({ children, size = 15, face = font.normal, tint = color.olive, st
 
 function Artwork({ name, width = 24, height = width }: { name: Art; width?: number; height?: number }) {
   return <Image source={art[name]} resizeMode="contain" style={{ width, height }} accessible={false} />;
+}
+
+function ProfilePhoto({ photo, small = false }: { photo?: string; small?: boolean }) {
+  const size = small ? 43 : 71;
+  if (!photo) return <Artwork name={small ? 'avatar' : 'profilePortrait'} width={size} height={small ? 38 : 67} />;
+  return <Image source={{ uri: photo }} resizeMode="cover" accessible={false}
+    style={{ width: size, height: size, borderRadius: size / 2 }} />;
 }
 
 function Button({ title, onPress, disabled = false, dark = false, compact = false, arrow = false, style }: {
@@ -234,6 +242,29 @@ function AppContent() {
       navigate(next);
     } catch {
       setError('Couldn’t save your profile. Try again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function updatePhoto(remove = false) {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const photo = remove ? undefined : await chooseProfilePhoto();
+      if (!remove && !photo) return;
+      if (screen === 'personal') {
+        setProfileDraft(draft => ({ ...draft, photo }));
+      } else if (profile) {
+        const updated = { ...profile, photo };
+        await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(updated));
+        setProfile(updated);
+      }
+    } catch {
+      setError('Couldn’t update your photo. Try another image.');
     } finally {
       saving.current = false;
       setBusy(false);
@@ -454,6 +485,20 @@ function AppContent() {
     </View>;
   }
 
+  function photoControls(photo?: string) {
+    const label = photo ? 'Change profile photo' : 'Choose profile photo';
+    return <View style={{ alignItems: 'center', gap: 5 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={busy} onPress={() => void updatePhoto()}
+        style={{ alignItems: 'center', gap: 8, padding: 5 }}>
+        <ProfilePhoto photo={photo} />
+        <Label size={14} face={font.strong} tint={color.burnt}>{label}</Label>
+      </Pressable>
+      {photo && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void updatePhoto(true)} style={{ padding: 6 }}>
+        <Label size={13} tint={color.muted}>Remove photo</Label>
+      </Pressable>}
+    </View>;
+  }
+
   function rowAction(label: string, onPress: () => void, destructive = false) {
     return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={[styles.row, styles.profileRow]}>
       <Label size={16} tint={destructive ? '#BB3737' : color.olive}>{label}</Label>
@@ -504,7 +549,7 @@ function AppContent() {
         {!dashboard && !['profile', 'personal', 'editName', 'email', 'phone', 'help', 'feedback', 'delete'].includes(screen) &&
           <Pressable accessibilityRole="button" accessibilityLabel="Open profile"
             onPress={() => navigate('profile')} style={styles.avatar}>
-            <Artwork name="avatar" width={43} height={38} />
+            <ProfilePhoto photo={profile?.photo} small />
           </Pressable>}
       </View>}
       <ScrollView key={screen + (screen === 'intro' ? introIndex : '')} style={{ flex: 1 }} keyboardShouldPersistTaps="handled"
@@ -546,7 +591,7 @@ function AppContent() {
         </>}
         {screen === 'personal' && <>
           <View style={{ alignItems: 'center', marginBottom: 26 }}>
-            <Artwork name="profilePortrait" width={71} height={67} />
+            {photoControls(profileDraft.photo)}
           </View>
           <Heading title="Make it yours" subtitle="Add your name and any contact details you want on your profile." />
           <View style={{ gap: 15 }}>
@@ -588,7 +633,6 @@ function AppContent() {
                 <Label size={12} tint={color.gray}>Today’s Habit</Label>
                 <Label size={24} face={font.serif} style={{ marginTop: 5 }}>{habit.name}</Label>
               </View>
-              {habit.category === 'Fitness' && <Artwork name="fitness" width={60} height={38} />}
             </View>
             <View style={[styles.row, { marginTop: 18, gap: 6 }]}>
               <View style={styles.inline}><Artwork name={categoryCards.find(item => item[0] === habit.category)![2]} width={16} />
@@ -701,7 +745,6 @@ function AppContent() {
         {screen === 'reflection' && habit && <>
           <View style={[styles.row, { gap: 10, marginBottom: 20 }]}>
             <View style={{ flex: 1 }}><Label size={24} face={font.serif}>{habit.name}</Label></View>
-            {habit.category === 'Fitness' && <Artwork name="reflectionFitness" width={60} height={38} />}
           </View>
           <View style={[styles.streakCard, styles.row]}>
             <View style={{ flex: 1, gap: 14 }}><Label tint={color.burnt} face={font.medium}>Current Streak</Label>
@@ -870,11 +913,13 @@ function AppContent() {
           </>}
         </View>}
         {screen === 'profile' && <>
-          <Pressable accessibilityRole="button" accessibilityLabel="Edit name" onPress={() => editProfile('editName')}
-            style={{ alignItems: 'center', marginTop: 16, marginBottom: 26, gap: 12 }}>
-            <Artwork name="profilePortrait" width={71} height={67} />
-            <Label face={font.medium}>{profile?.name}</Label>
-          </Pressable>
+          <View style={{ alignItems: 'center', marginTop: 16, marginBottom: 22, gap: 6 }}>
+            {photoControls(profile?.photo)}
+            <Pressable accessibilityRole="button" accessibilityLabel="Edit name" disabled={busy}
+              onPress={() => editProfile('editName')} style={{ padding: 10 }}>
+              <Label face={font.medium}>{profile?.name} · Edit name</Label>
+            </Pressable>
+          </View>
           <View style={styles.profileList}>
             {rowAction('Email', () => editProfile('email'))}
             {rowAction('Phone', () => editProfile('phone'))}

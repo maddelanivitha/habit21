@@ -12,8 +12,6 @@ export const art = {
   avatar: require('../assets/figma/avatar.png'),
   fire: require('../assets/figma/fire.png'),
   reflectionPencil: require('../assets/figma/reflectionPencil.png'),
-  reflectionFitness: require('../assets/figma/reflectionFitness.png'),
-  fitness: require('../assets/figma/fitness.png'),
   home: require('../assets/figma/home.png'),
   homeOff: require('../assets/figma/homeOff.png'),
   flame: require('../assets/figma/flame.png'),
