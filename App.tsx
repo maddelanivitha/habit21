@@ -17,7 +17,9 @@ import { chooseProfilePhoto } from './src/profilePhoto';
 import { clearHabitReminders, scheduleReminders } from './src/reminders';
 import { emptyProfile, FEEDBACK_KEY, PROFILE_KEY, readProfile, validateProfile, type Profile } from './src/profile';
 
-const previewAddHabit = process.env.EXPO_PUBLIC_HABIT21_PREVIEW === '1';
+const previewMode = process.env.EXPO_PUBLIC_HABIT21_PREVIEW;
+const previewStart = previewMode === 'profile' ? 'personal' : 'category';
+const isPreview = previewMode === '1' || previewMode === 'profile';
 
 const color = {
   cream: '#FAF6EE', olive: '#40371D', orange: '#D98C4A', burnt: '#A65221',
@@ -192,8 +194,8 @@ function AppContent() {
 
   async function restore() {
     setLoadError(false);
-    if (previewAddHabit) {
-      setScreen('category');
+    if (isPreview) {
+      setScreen(previewStart);
       setReady(true);
       return;
     }
@@ -245,7 +247,7 @@ function AppContent() {
     saving.current = true;
     setBusy(true);
     try {
-      if (!previewAddHabit) await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(result.profile));
+      if (!isPreview) await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(result.profile));
       setProfile(result.profile);
       navigate(next);
     } catch {
@@ -278,8 +280,8 @@ function AppContent() {
     saving.current = true;
     setBusy(true);
     try {
-      if (!previewAddHabit) await AsyncStorage.setItem(FEEDBACK_KEY, feedback.trim());
-      setError(previewAddHabit ? 'Feedback saved for this preview.' : 'Feedback saved on this device.');
+      if (!isPreview) await AsyncStorage.setItem(FEEDBACK_KEY, feedback.trim());
+      setError(isPreview ? 'Feedback saved for this preview.' : 'Feedback saved on this device.');
     } catch {
       setError('Couldn’t save your feedback. Try again.');
     } finally {
@@ -293,7 +295,7 @@ function AppContent() {
     saving.current = true;
     setBusy(true);
     try {
-      if (!previewAddHabit) {
+      if (!isPreview) {
         await clearHabitReminders();
         await AsyncStorage.multiRemove([STORAGE_KEY, PROFILE_KEY, FEEDBACK_KEY]);
       }
@@ -310,7 +312,7 @@ function AppContent() {
       setWeekOffset(0);
       setRewardTab('gifts');
       setIntroIndex(0);
-      navigate(previewAddHabit ? 'category' : 'welcome');
+      navigate(isPreview ? previewStart : 'welcome');
     } catch {
       setError('Couldn’t delete your data. Try again.');
     } finally {
@@ -325,7 +327,7 @@ function AppContent() {
     setBusy(true);
     setError('');
     try {
-      if (!previewAddHabit) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      if (!isPreview) await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       setHabit(next);
       afterSave?.();
       navigate(destination);
@@ -373,7 +375,7 @@ function AppContent() {
     }
     const next: Habit = { category, name: name.trim(), startDate, reminderTime: reminder, reward: reward.trim(), checkIns: {} };
     void save(next, 'home', () => {
-      if (!previewAddHabit && Platform.OS === 'ios') {
+      if (!isPreview && Platform.OS === 'ios') {
         void scheduleReminders(next).then(active => {
           if (!active) setNotice('Your reminder time is saved. Allow Habit 21 notifications in iOS Settings to receive alerts.');
         }).catch(() => setNotice('Your reminder time is saved. Alerts could not be scheduled.'));
@@ -552,9 +554,9 @@ function AppContent() {
     <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <StatusBar style="dark" />
-      {previewAddHabit && <Label size={12} tint={color.burnt}
+      {isPreview && <Label size={12} tint={color.burnt}
         style={{ textAlign: 'center', paddingVertical: 7, paddingHorizontal: 16, backgroundColor: color.selected }}>
-        Add Habit preview · Changes last until you reload
+        Setup preview · Changes last until you reload
       </Label>}
       {!onboarding && <View style={[styles.header, home && styles.homeHeader, dashboard && styles.dashboardHeader]}>
         {home
@@ -942,7 +944,7 @@ function AppContent() {
             {rowAction('Phone', () => editProfile('phone'))}
             {rowAction('Help', () => { setExpandedHelp(undefined); navigate('help'); })}
             {rowAction('Feedback', () => {
-              if (!previewAddHabit) {
+              if (!isPreview) {
                 void AsyncStorage.getItem(FEEDBACK_KEY).then(value => setFeedback(value ?? '')).catch(() => {});
               }
               navigate('feedback');
