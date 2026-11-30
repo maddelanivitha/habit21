@@ -50,9 +50,9 @@ const categoryCards = [
   ['Fitness', 'Gym, running, sport', 'dumbbell'],
   ['Learning', 'Books, skills, courses', 'book'],
   ['Wellness', 'Meditate, sleep, rest', 'wellness'],
-  ['Custom', 'Build your own habit', 'custom'],
+  ['Finance', 'Save, budget, track spending', 'wallet'],
   ['Growth', 'Journal, goals, reflect', 'chart'],
-  ['Growth', 'Journal, goals, reflect', 'pencil'],
+  ['Custom', 'Build your own habit', 'pencil'],
 ] as const;
 
 const rewardCards = [
@@ -746,7 +746,7 @@ function AppContent() {
           <View style={styles.categoryGrid}>
             {categoryCards.map(([item, caption, icon]) => <Pressable key={icon} accessibilityRole="button"
               onPress={() => { setCategory(item); navigate('details'); }} style={styles.category}>
-              <Artwork name={icon} width={icon === 'custom' ? 19 : 24} />
+              <Artwork name={icon} width={24} />
               <View style={{ marginTop: 8 }}>
                 <Label face={font.strong}>{item}</Label>
                 <Label size={11} tint={color.sage} style={{ marginTop: 2 }}>{caption}</Label>

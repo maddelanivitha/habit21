@@ -19,7 +19,7 @@ import Wallet from 'lucide-react-native/icons/wallet';
 
 export const icons = {
   home: House, homeOff: House, flame: Flame, streakOn: Flame, plus: Plus, gift: Gift, profile: User,
-  dumbbell: Dumbbell, book: BookOpen, wellness: Sparkles, custom: Wallet, chart: ChartNoAxesCombined,
+  dumbbell: Dumbbell, book: BookOpen, wellness: Sparkles, wallet: Wallet, chart: ChartNoAxesCombined,
   pencil: Pencil, clock: Clock, calendar: CalendarDays, back: ChevronLeft, days: Target, arrow: ArrowRight,
   milestoneGift: Gift, badge: Award, lock: LockKeyhole, fire: Flame, reflectionPencil: Pencil,
 };

@@ -3,7 +3,7 @@ export const MAX_DAYS = 3650;
 export const HABITS_KEY = 'habit21:habits:v2';
 export const STORAGE_KEY = 'habit21:v1';
 
-export const categories = ['Fitness', 'Learning', 'Wellness', 'Custom', 'Growth'] as const;
+export const categories = ['Fitness', 'Learning', 'Wellness', 'Finance', 'Growth', 'Custom'] as const;
 export type Category = typeof categories[number];
 export const statuses = ['yes', 'later', 'missed'] as const;
 export type Status = typeof statuses[number];
